@@ -1,0 +1,82 @@
+"""Command line entry point.
+
+  python -m lrisk.cli init                      # build synthetic piping data in data/lrisk.db
+  python -m lrisk.cli ask "Which valves are at risk on PRJ-ALPHA?"
+  python -m lrisk.cli ask "..." --max-steps 6   # watch the budget ending kick in
+"""
+import argparse
+import json
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from lrisk.agent.llm import AnthropicHTTP
+from lrisk.agent.loop import Agent, Budget, Compactor
+from lrisk.agent.prompt import build_system_prompt
+from lrisk.agent.trace import Tracer
+from lrisk.core.db import get_meta
+from lrisk.core.tools import ToolContext, build_core_tools
+from lrisk.packs.base import load_pack
+
+DEFAULT_MODEL = os.environ.get("LRISK_MODEL", "claude-sonnet-5-5")
+
+
+def console_approver(tool: str, inp: dict):
+    print("\n" + "=" * 70)
+    print(f"APPROVAL NEEDED: {tool}")
+    print(json.dumps(inp, indent=2))
+    ans = input("Approve? [y/N] (or type a reason to reject): ").strip()
+    if ans.lower() in ("y", "yes"):
+        return True, os.environ.get("USER", "human")
+    return False, ans or "rejected without reason"
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="lrisk")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    i = sub.add_parser("init")
+    i.add_argument("--db", default="data/lrisk.db")
+    i.add_argument("--seed", type=int, default=42)
+    a = sub.add_parser("ask")
+    a.add_argument("question")
+    a.add_argument("--db", default="data/lrisk.db")
+    a.add_argument("--project", default="PRJ-ALPHA")
+    a.add_argument("--model", default=DEFAULT_MODEL)
+    a.add_argument("--max-steps", type=int, default=15)
+    a.add_argument("--max-tokens-total", type=int, default=400_000)
+    a.add_argument("--compact-at", type=int, default=60_000, help="estimated context tokens before compaction")
+    args = p.parse_args(argv)
+
+    if args.cmd == "init":
+        from lrisk.data.generate_piping import generate
+        gt = generate(args.db, Path(args.db).parent, seed=args.seed)
+        print(f"Wrote {args.db} and ground_truth.json ({len(gt['cases'])} planted cases).")
+        return
+
+    pack = load_pack(get_meta(args.db, "pack", "piping"))
+    ctx = ToolContext(args.db, pack)
+    trace_path = Path("runs") / f"{datetime.now():%Y%m%d-%H%M%S}.jsonl"
+    agent = Agent(
+        llm=AnthropicHTTP(args.model),
+        tools=build_core_tools(ctx),
+        system=build_system_prompt(ctx, args.project),
+        approver=console_approver,
+        budget=Budget(max_steps=args.max_steps, max_total_tokens=args.max_tokens_total),
+        compactor=Compactor(threshold_tokens=args.compact_at),
+        tracer=Tracer(trace_path),
+    )
+    res = agent.run(args.question)
+    print("\n" + res.report)
+    print("\n" + "-" * 70)
+    print(f"stop={res.stop} steps={res.budget.steps} tokens in/out={res.budget.input_tokens}/{res.budget.output_tokens}")
+    print(f"actions approved={len(res.approved_actions)} rejected={len(res.rejected_actions)}")
+    if res.unknown_refs:
+        print(f"WARNING: report cites refs that do not exist: {sorted(res.unknown_refs)}")
+    if res.uncited_numeric_lines:
+        print(f"WARNING: {len(res.uncited_numeric_lines)} lines contain numbers without a citation")
+    print(f"trace: {trace_path}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

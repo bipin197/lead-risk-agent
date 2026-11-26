@@ -1,0 +1,109 @@
+{
+  "as_of": "2026-11-26",
+  "project": "PRJ-ALPHA",
+  "seed": 42,
+  "cases": [
+    {
+      "demand_id": "D-0003",
+      "item_id": "VAL-0180",
+      "case": "LONG_LEAD_LATE",
+      "flag": true,
+      "reason_keywords": [
+        "duplex",
+        "promised"
+      ],
+      "acceptable_actions": [
+        "EXPEDITE",
+        "RESEQUENCE_WORK",
+        "SPLIT_ORDER"
+      ]
+    },
+    {
+      "demand_id": "D-0045",
+      "item_id": "VAL-0184",
+      "case": "TIGHT_BUT_OK",
+      "flag": false
+    },
+    {
+      "demand_id": "D-0107",
+      "item_id": "VAL-0179",
+      "case": "SLIPPING_SUPPLIER",
+      "flag": true,
+      "reason_keywords": [
+        "history",
+        "slip"
+      ],
+      "acceptable_actions": [
+        "EXPEDITE",
+        "ALTERNATE_SUPPLIER",
+        "SPLIT_ORDER"
+      ]
+    },
+    {
+      "demand_id": "D-0112",
+      "item_id": "VAL-0181",
+      "case": "SPEC_REVISION",
+      "flag": true,
+      "reason_keywords": [
+        "revision",
+        "rev c",
+        "re-order"
+      ],
+      "acceptable_actions": [
+        "EXPEDITE",
+        "RESEQUENCE_WORK",
+        "ALTERNATE_SUPPLIER"
+      ]
+    },
+    {
+      "demand_id": "D-0152",
+      "item_id": "VAL-0185",
+      "case": "OUTSIDE_WINDOW",
+      "flag": false,
+      "note": "outside default 120-day window; flagged if window widened"
+    },
+    {
+      "demand_id": "D-0153",
+      "item_id": "FIT-0182",
+      "case": "NO_PO_SUBSTITUTE",
+      "flag": true,
+      "reason_keywords": [
+        "no po"
+      ],
+      "acceptable_actions": [
+        "USE_INVENTORY_SUBSTITUTE"
+      ],
+      "expected_substitute": "FIT-0016"
+    },
+    {
+      "demand_id": "D-0222",
+      "item_id": "VAL-0134",
+      "case": "SLIPPING_SUPPLIER",
+      "flag": true,
+      "reason_keywords": [
+        "history",
+        "slip"
+      ],
+      "acceptable_actions": [
+        "EXPEDITE",
+        "ALTERNATE_SUPPLIER",
+        "SPLIT_ORDER"
+      ]
+    },
+    {
+      "demand_id": "D-0253",
+      "item_id": "VAL-0178",
+      "case": "SLIPPING_SUPPLIER",
+      "flag": true,
+      "reason_keywords": [
+        "history",
+        "slip"
+      ],
+      "acceptable_actions": [
+        "EXPEDITE",
+        "ALTERNATE_SUPPLIER",
+        "SPLIT_ORDER"
+      ]
+    }
+  ]
+}

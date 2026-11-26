@@ -1,0 +1,14 @@
+{
+  "pack": "piping",
+  "note": "Illustrative lead times for synthetic data, not reference values.",
+  "classes": {
+    "VALVE_GATE":     {"description": "Gate valve", "key_attrs": ["size_in", "rating_class", "material", "end_conn"], "typical_lead_days": 110},
+    "VALVE_BALL":     {"description": "Ball valve", "key_attrs": ["size_in", "rating_class", "material", "end_conn"], "typical_lead_days": 120},
+    "VALVE_CHECK":    {"description": "Check valve", "key_attrs": ["size_in", "rating_class", "material", "end_conn"], "typical_lead_days": 100},
+    "PIPE_SMLS":      {"description": "Seamless pipe", "key_attrs": ["size_in", "schedule", "material"], "typical_lead_days": 75},
+    "FITTING_FORGED": {"description": "Forged fitting (elbow, tee, sockolet)", "key_attrs": ["size_in", "rating_class", "material", "end_conn"], "typical_lead_days": 60},
+    "FLANGE":         {"description": "Flange", "key_attrs": ["size_in", "rating_class", "material", "end_conn"], "typical_lead_days": 55},
+    "GASKET":         {"description": "Gasket", "key_attrs": ["size_in", "rating_class", "material"], "typical_lead_days": 25},
+    "BOLTING":        {"description": "Stud bolts and nuts", "key_attrs": ["size_in", "material"], "typical_lead_days": 30}
+  }
+}
