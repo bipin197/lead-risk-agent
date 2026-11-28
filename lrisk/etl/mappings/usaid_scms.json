@@ -1,0 +1,81 @@
+{
+  "source_id": "usaid_scms",
+  "proposed_by": "lrisk import agent (azure:gpt-4.1)",
+  "proposed_at": "2026-11-28T05:02:52+00:00",
+  "rationale": "This mapping to supply_history loads purchase order line history for health commodities from USAID SCMS. It:\n- Filters out rows where PO Sent to Vendor Date is 'N/A - From RDC', 'Date Not Captured', or 'Pre-PQ Process', as those lack valid PO date for lead-time calculation. [R1][R3][R4][R5]\n- Maps Vendor using a stable id (scms_ prefix + slug), Vendor, Product Group to item_class, and parses PO sent dates with mm/dd/yyyy or dd/mm/yyyy.\n- Scheduled and actual delivery dates parsed from '%d-%b-%y' format. Calculates promised and actual lead days from PO date.\n- Rows where promised or actual lead days are negative (delivery or promise before PO) are rejected. [R10]\n- Loads 4,587 rows, rejects 5 (mainly negative lead-time), filters out 5,732 rows (mainly missing PO date). Reviewer should check date parsing logic and handling of corner cases/negatives.\n- Stats match expectations: 68 suppliers, item_class codes as in Product Group, PO date range 2006-2015.\nReferences: [R1] profile_source, [R2] describe_target, [R3-R5] sample checks, [R10] dry-run.",
+  "dry_run": {
+    "rows_read": 10324,
+    "filtered_out": 5732,
+    "rejected": 5,
+    "reject_share": 0.001,
+    "loadable": 4587
+  },
+  "mapping_sha": "174d93bc7ecd5456",
+  "mapping": {
+    "target": "supply_history",
+    "null_values": [
+      "N/A - From RDC",
+      "Date Not Captured",
+      "Pre-PQ Process"
+    ],
+    "filters": [
+      {
+        "op": "not_in",
+        "column": "PO Sent to Vendor Date",
+        "values": [
+          "N/A - From RDC",
+          "Date Not Captured",
+          "Pre-PQ Process"
+        ]
+      }
+    ],
+    "fields": {
+      "supplier_id": {
+        "op": "id",
+        "column": "Vendor",
+        "prefix": "scms_"
+      },
+      "supplier_name": {
+        "op": "column",
+        "column": "Vendor"
+      },
+      "item_class": {
+        "op": "column",
+        "column": "Product Group"
+      },
+      "po_date": {
+        "op": "date",
+        "column": "PO Sent to Vendor Date",
+        "formats": [
+          "%m/%d/%Y",
+          "%d/%m/%Y"
+        ]
+      },
+      "_scheduled_delivery_date": {
+        "op": "date",
+        "column": "Scheduled Delivery Date",
+        "formats": [
+          "%d-%b-%y"
+        ]
+      },
+      "_delivered_to_client_date": {
+        "op": "date",
+        "column": "Delivered to Client Date",
+        "formats": [
+          "%d-%b-%y"
+        ]
+      },
+      "promised_lead_days": {
+        "op": "days_between",
+        "start": "po_date",
+        "end": "_scheduled_delivery_date"
+      },
+      "actual_lead_days": {
+        "op": "days_between",
+        "start": "po_date",
+        "end": "_delivered_to_client_date"
+      }
+    },
+    "max_reject_share": 0.2
+  }
+}
