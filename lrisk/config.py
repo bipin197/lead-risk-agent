@@ -10,7 +10,7 @@ from pathlib import Path
 
 from lrisk.agent.llm import PROVIDERS
 
-SETTINGS = {"LRISK_PROVIDER", "LRISK_MODEL", "LRISK_LLM_BASE_URL", "LRISK_APPROVAL_BRANCH"}
+SETTINGS = {"LRISK_PROVIDER", "LRISK_MODEL", "LRISK_LLM_BASE_URL", "LRISK_LLM_API_VERSION", "LRISK_APPROVAL_BRANCH"}
 KEYS = {p["key_env"] for p in PROVIDERS.values() if p.get("key_env")}
 ALLOWED = SETTINGS | KEYS
 

@@ -6,8 +6,9 @@ as the assistant turn, and tool results come back as {"type": "tool_result", ...
 
 Two clients turn that into a vendor's wire format:
 - AnthropicHTTP: the Messages API, which is the internal format, so it passes straight through.
-- OpenAICompatHTTP: the Chat Completions format that OpenAI and many others accept (Google Gemini,
-  Mistral, DeepSeek, Groq, OpenRouter, local Ollama). It translates in both directions.
+- OpenAICompatHTTP: the Chat Completions format that OpenAI and many others accept (Azure AI
+  Foundry / Azure OpenAI, Google Gemini, Mistral, DeepSeek, Groq, OpenRouter, local Ollama).
+  It translates in both directions.
 make_llm() picks one from settings (LRISK_PROVIDER, LRISK_MODEL, the vendor's key variable).
 """
 from __future__ import annotations
@@ -18,6 +19,7 @@ import os
 import random
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
@@ -39,6 +41,10 @@ PROVIDERS: dict[str, dict] = {
     "groq":       {"key_env": "GROQ_API_KEY", "base_url": "https://api.groq.com/openai/v1"},
     "openrouter": {"key_env": "OPENROUTER_API_KEY", "base_url": "https://openrouter.ai/api/v1"},
     "ollama":     {"key_env": None, "base_url": "http://localhost:11434/v1"},          # local, no key
+    # Azure AI Foundry / Azure OpenAI: your resource's endpoint (LRISK_LLM_BASE_URL) and your
+    # deployment name as the model; the key goes in an "api-key" header.
+    "azure":      {"key_env": "AZURE_OPENAI_API_KEY", "base_url": None, "auth": "api-key",
+                   "token_param": "max_completion_tokens"},
     "openai_compatible": {"key_env": "LRISK_LLM_API_KEY", "base_url": None},          # any other: set LRISK_LLM_BASE_URL
 }
 
@@ -108,10 +114,14 @@ class OpenAICompatHTTP:
               "length": "max_tokens", "content_filter": "refusal"}
 
     def __init__(self, model: str, base_url: str, api_key: str | None, *, provider: str = "openai_compatible",
-                 token_param: str = "max_tokens", max_retries: int = 5, timeout: int = 120):
+                 token_param: str = "max_tokens", auth: str = "bearer", api_version: str | None = None,
+                 max_retries: int = 5, timeout: int = 120):
         self.model, self.provider, self.api_key = model, provider, api_key
         self.url = base_url.rstrip("/") + "/chat/completions"
+        if api_version:
+            self.url += "?" + urllib.parse.urlencode({"api-version": api_version})
         self.token_param = token_param
+        self.auth = auth                     # "bearer" (Authorization header) or "api-key" (Azure)
         self.max_retries, self.timeout = max_retries, timeout
 
     # ---------------------------------------------------------- to the vendor
@@ -187,8 +197,21 @@ class OpenAICompatHTTP:
             body["tools"] = self.to_tools(tools)
             if tool_choice:
                 body["tool_choice"] = {"none": "none", "auto": "auto", "any": "required"}.get(tool_choice.get("type"), "auto")
-        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        out = _post_json(self.url, headers, body, max_retries=self.max_retries, timeout=self.timeout)
+        headers = {}
+        if self.api_key:
+            headers = {"api-key": self.api_key} if self.auth == "api-key" else {"Authorization": f"Bearer {self.api_key}"}
+        try:
+            out = _post_json(self.url, headers, body, max_retries=self.max_retries, timeout=self.timeout)
+        except RuntimeError as e:
+            # Newer OpenAI models want max_completion_tokens; many other models only know max_tokens.
+            # If the vendor rejects the one we sent, switch once and remember it for later calls.
+            other = "max_tokens" if self.token_param == "max_completion_tokens" else "max_completion_tokens"
+            msg = str(e)
+            if not (msg.startswith("API error 400") and self.token_param in msg):
+                raise
+            body[other] = body.pop(self.token_param)
+            self.token_param = other
+            out = _post_json(self.url, headers, body, max_retries=self.max_retries, timeout=self.timeout)
         return self.from_response(out)
 
 
@@ -200,6 +223,7 @@ class LLMSettings:
     key_env: str | None
     has_key: bool
     base_url: str | None
+    api_version: str | None = None
 
     @property
     def label(self) -> str:
@@ -209,10 +233,15 @@ class LLMSettings:
         """What is missing before a real model can be called, or None."""
         if self.key_env and not self.has_key:
             return f"{self.key_env} is not set (in the environment or .env)"
-        if not self.model:
-            return f"no model chosen for {self.provider}: set LRISK_MODEL (or pass --model) to one of its model names"
+        if not self.base_url and self.provider == "azure":
+            return ("LRISK_LLM_BASE_URL is not set: your Azure endpoint, e.g. "
+                    "https://<resource>.openai.azure.com/openai/v1 (the portal's Target URI also works)")
         if not self.base_url and self.provider != "anthropic":
             return "LRISK_LLM_BASE_URL is not set (the vendor's OpenAI-compatible URL, ending in /v1)"
+        if not self.model:
+            if self.provider == "azure":
+                return "no deployment chosen: set LRISK_MODEL to your deployment's name in Azure AI Foundry"
+            return f"no model chosen for {self.provider}: set LRISK_MODEL (or pass --model) to one of its model names"
         return None
 
 
@@ -222,13 +251,35 @@ def llm_settings(provider: str | None = None, model: str | None = None) -> LLMSe
         raise RuntimeError(f"Unknown LRISK_PROVIDER '{provider}'. Choose one of: {', '.join(PROVIDERS)}.")
     p = PROVIDERS[provider]
     key_env = p.get("key_env")
-    return LLMSettings(
-        provider=provider,
-        model=model or os.environ.get("LRISK_MODEL") or p.get("default_model"),
-        key_env=key_env,
-        has_key=bool(key_env and os.environ.get(key_env)),
-        base_url=os.environ.get("LRISK_LLM_BASE_URL") or p.get("base_url"),
-    )
+    base_url = os.environ.get("LRISK_LLM_BASE_URL") or p.get("base_url")
+    api_version = os.environ.get("LRISK_LLM_API_VERSION")
+    model = model or os.environ.get("LRISK_MODEL") or p.get("default_model")
+    if base_url and provider == "azure":
+        base_url, url_version, url_deployment = normalise_azure_url(base_url)
+        api_version = api_version or url_version
+        model = model or url_deployment
+    return LLMSettings(provider=provider, model=model, key_env=key_env,
+                       has_key=bool(key_env and os.environ.get(key_env)), base_url=base_url, api_version=api_version)
+
+
+def normalise_azure_url(url: str) -> tuple[str, str | None, str | None]:
+    """Accept whatever the Azure portal shows and return (base URL, api-version, deployment):
+    - https://<res>.openai.azure.com                     -> .../openai/v1 (the version-free v1 API)
+    - https://<res>.services.ai.azure.com/openai/v1/     -> as is
+    - .../openai/deployments/<dep>/chat/completions?api-version=X  (the "Target URI")
+                                                         -> .../openai/deployments/<dep>, X, <dep>"""
+    u = urllib.parse.urlsplit(url.strip())
+    path = u.path.rstrip("/")
+    if path.endswith("/chat/completions"):
+        path = path[: -len("/chat/completions")]
+    version = urllib.parse.parse_qs(u.query).get("api-version", [None])[0]
+    deployment = None
+    parts = path.split("/")
+    if "deployments" in parts and parts.index("deployments") + 1 < len(parts):
+        deployment = parts[parts.index("deployments") + 1]
+    if path in ("", "/openai"):
+        path = "/openai/v1"
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, path, "", "")), version, deployment
 
 
 def make_llm(provider: str | None = None, model: str | None = None):
@@ -241,7 +292,15 @@ def make_llm(provider: str | None = None, model: str | None = None):
         return AnthropicHTTP(s.model)
     p = PROVIDERS[s.provider]
     return OpenAICompatHTTP(s.model, s.base_url, os.environ.get(s.key_env) if s.key_env else None,
-                            provider=s.provider, token_param=p.get("token_param", "max_tokens"))
+                            provider=s.provider, token_param=p.get("token_param", "max_tokens"),
+                            auth=p.get("auth", "bearer"), api_version=s.api_version)
+
+
+def _out_of_credit(detail: str) -> bool:
+    """Some vendors (OpenAI) report an empty account as 429, like a rate limit. Waiting cannot fix
+    that, so it is not retried."""
+    d = detail.lower()
+    return any(m in d for m in ("insufficient_quota", "credit_balance", "no credits", "billing"))
 
 
 def _out_of_credit(detail: str) -> bool:
