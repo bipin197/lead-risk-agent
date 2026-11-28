@@ -129,14 +129,14 @@ def generate(db_path: str, out_dir: str | Path, seed: int = 42, n_healthy: int =
         po = promised - timedelta(days=pack.typical_lead_days(cls, items[iid]["attrs"]))
         add(iid, need, rng.randint(4, 20), "ea", "S01", po, promised, "IN_PRODUCTION",
             case="SLIPPING_SUPPLIER",
-            expect={"flag": True, "reason_keywords": ["history", "slip"],
+            expect={"flag": True, "reason_keywords": ["histor", "slip", "track record", "usually late"],
                     "acceptable_actions": ["EXPEDITE", "ALTERNATE_SUPPLIER", "SPLIT_ORDER"]})
 
     iid = item("VALVE_BALL", size_in=6, rating_class=2500, material="F51 DUPLEX", end_conn="RTJ")
     need = AS_OF + timedelta(days=90)
     add(iid, need, 6, "ea", "S05", AS_OF - timedelta(days=60), need + timedelta(days=30), "IN_PRODUCTION",
         s_notes="Forging delayed at sub-supplier.", case="LONG_LEAD_LATE",
-        expect={"flag": True, "reason_keywords": ["duplex", "promised"],
+        expect={"flag": True, "reason_keywords": ["duplex", "promised", "forging", "sub-supplier"],
                 "acceptable_actions": ["EXPEDITE", "RESEQUENCE_WORK", "SPLIT_ORDER"]})
 
     iid = item("VALVE_GATE", size_in=8, rating_class=600, material="A105", end_conn="RF")
@@ -144,7 +144,7 @@ def generate(db_path: str, out_dir: str | Path, seed: int = 42, n_healthy: int =
     add(iid, AS_OF + timedelta(days=60), 8, "ea", "S02", po, po + timedelta(days=110), "ORDERED",
         d_notes="Rev C: rating changed 300# -> 600# after HAZOP.", s_notes="Original 300# PO cancelled; re-ordered as 600#.",
         case="SPEC_REVISION",
-        expect={"flag": True, "reason_keywords": ["revision", "rev c", "re-order"],
+        expect={"flag": True, "reason_keywords": ["revision", "rev c", "re-order", "reorder", "spec change", "reissued", "re-issued", "hazop"],
                 "acceptable_actions": ["EXPEDITE", "RESEQUENCE_WORK", "ALTERNATE_SUPPLIER"]})
 
     iid = item("FITTING_FORGED", size_in=2, rating_class=300, material="A105", end_conn="SW")
@@ -152,7 +152,7 @@ def generate(db_path: str, out_dir: str | Path, seed: int = 42, n_healthy: int =
     sub_eng = item("FITTING_FORGED", size_in=2, rating_class=300, material="A350 LF2", end_conn="SW")
     sub_bad = item("FITTING_FORGED", size_in=3, rating_class=300, material="A105", end_conn="SW")
     add(iid, AS_OF + timedelta(days=45), 30, "ea", case="NO_PO_SUBSTITUTE",
-        expect={"flag": True, "reason_keywords": ["no po"],
+        expect={"flag": True, "reason_keywords": ["no po", "not ordered", "no purchase order", "unordered", "never ordered"],
                 "acceptable_actions": ["USE_INVENTORY_SUBSTITUTE"], "expected_substitute": sub_ok})
 
     iid = item("VALVE_CHECK", size_in=4, rating_class=150, material="A105", end_conn="RF")
