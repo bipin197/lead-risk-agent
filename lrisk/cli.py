@@ -3,6 +3,7 @@
   python -m lrisk.cli init                      # build synthetic piping data in data/lrisk.db
   python -m lrisk.cli ask "Which valves are at risk on PRJ-ALPHA?"
   python -m lrisk.cli ask "..." --max-steps 6   # watch the budget ending kick in
+  python -m lrisk.cli serve                     # web UI on http://localhost:8765 (add --demo: no API key)
 """
 import argparse
 import json
@@ -15,7 +16,7 @@ from lrisk.agent.llm import AnthropicHTTP
 from lrisk.agent.loop import Agent, Budget, Compactor
 from lrisk.agent.prompt import build_system_prompt
 from lrisk.agent.trace import Tracer
-from lrisk.core.db import get_meta
+from lrisk.core.db import get_meta, require_schema
 from lrisk.core.tools import ToolContext, build_core_tools
 from lrisk.packs.base import load_pack
 
@@ -46,7 +47,17 @@ def main(argv=None):
     a.add_argument("--max-steps", type=int, default=15)
     a.add_argument("--max-tokens-total", type=int, default=400_000)
     a.add_argument("--compact-at", type=int, default=60_000, help="estimated context tokens before compaction")
+    s = sub.add_parser("serve", help="local web UI: ask, watch the agent work, approve actions in the browser")
+    s.add_argument("--db", default="data/lrisk.db")
+    s.add_argument("--model", default=DEFAULT_MODEL)
+    s.add_argument("--host", default="127.0.0.1", help="keep the default unless you know why (no login on this UI)")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--demo", action="store_true", help="scripted stand-in for the model: no API key needed")
+    s.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
     args = p.parse_args(argv)
+
+    if args.cmd == "serve":
+        return serve(args)
 
     if args.cmd == "init":
         from lrisk.data.generate_piping import generate
@@ -54,6 +65,7 @@ def main(argv=None):
         print(f"Wrote {args.db} and ground_truth.json ({len(gt['cases'])} planted cases).")
         return
 
+    require_schema(args.db)
     pack = load_pack(get_meta(args.db, "pack", "piping"))
     ctx = ToolContext(args.db, pack)
     trace_path = Path("runs") / f"{datetime.now():%Y%m%d-%H%M%S}.jsonl"
@@ -76,6 +88,33 @@ def main(argv=None):
     if res.uncited_numeric_lines:
         print(f"WARNING: {len(res.uncited_numeric_lines)} lines contain numbers without a citation")
     print(f"trace: {trace_path}")
+
+
+def serve(args):
+    from lrisk.web.server import make_server
+
+    require_schema(args.db)
+    if args.demo:
+        from lrisk.web.demo import DemoLLM
+        factory, label = DemoLLM, "demo"
+    else:
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            print("Note: ANTHROPIC_API_KEY is not set, so runs will fail. Set it, or restart with --demo to try the UI.")
+        factory, label = (lambda: AnthropicHTTP(args.model)), args.model
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"WARNING: listening on {args.host}. Anyone who can reach this port can run the agent and approve actions.")
+    httpd = make_server(args.db, factory, label, host=args.host, port=args.port, demo=args.demo)
+    url = f"http://{'localhost' if args.host in ('127.0.0.1', '::1') else args.host}:{httpd.server_address[1]}/"
+    print(f"Lead-time risk agent UI on {url} ({'demo mode' if args.demo else args.model}). Ctrl+C to stop.", flush=True)
+    if not args.no_browser:
+        import webbrowser
+        webbrowser.open(url)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        httpd.server_close()
 
 
 if __name__ == "__main__":

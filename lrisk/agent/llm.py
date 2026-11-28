@@ -5,6 +5,7 @@ exactly what you append back into the conversation as the assistant turn.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import random
@@ -54,21 +55,31 @@ class AnthropicHTTP:
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
                     out = json.loads(r.read())
                 return LLMResponse(out["content"], out["stop_reason"], out.get("usage", {}), out)
-            except urllib.error.HTTPError as e:
+            except urllib.error.HTTPError as e:  # subclass of URLError, so it must come first
                 detail = e.read().decode(errors="replace")
                 if e.code in RETRYABLE and attempt < self.max_retries:
-                    retry_after = e.headers.get("retry-after")
-                    # exponential backoff with jitter; honour retry-after when given
-                    wait = float(retry_after) if retry_after else min(60, 2 ** attempt + random.random())
-                    time.sleep(wait)
+                    time.sleep(_retry_wait(attempt, e.headers.get("retry-after")))
                     continue
                 raise RuntimeError(f"API error {e.code}: {detail}") from e
-            except urllib.error.URLError:
+            # Network failures. URLError covers DNS/connect errors; a timeout or a dropped connection
+            # while reading the response surfaces as TimeoutError / ConnectionError / HTTPException instead.
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException):
                 if attempt < self.max_retries:
-                    time.sleep(min(60, 2 ** attempt + random.random()))
+                    time.sleep(_retry_wait(attempt))
                     continue
                 raise
         raise RuntimeError("unreachable")
+
+
+def _retry_wait(attempt: int, retry_after: str | None = None) -> float:
+    """Honour a numeric retry-after header; otherwise exponential backoff with jitter, capped at 60s.
+    (retry-after may also be an HTTP date; we fall back to backoff rather than parse it.)"""
+    if retry_after:
+        try:
+            return min(60.0, max(0.0, float(retry_after)))
+        except ValueError:
+            pass
+    return min(60.0, 2 ** attempt + random.random())
 
 
 class ScriptedLLM:

@@ -176,7 +176,8 @@ class Agent:
                                    max_tokens=self.max_tokens)
             self.budget.add(resp.usage)
             self.tracer.log("llm_response", step=self.budget.steps, stop_reason=resp.stop_reason, usage=resp.usage,
-                            blocks=[b["type"] for b in resp.content])
+                            blocks=[b["type"] for b in resp.content],
+                            text="".join(b["text"] for b in resp.content if b["type"] == "text"))
             messages.append({"role": "assistant", "content": resp.content})
             texts += [b["text"] for b in resp.content if b["type"] == "text"]
             uses = [b for b in resp.content if b["type"] == "tool_use"]
@@ -210,6 +211,18 @@ class Agent:
 
         # Approvals are sequential: a human answers one at a time.
         for u in gated:
+            # Validate first so a human is never asked to approve something that would fail anyway.
+            validate = self.tools[u["name"]].validate
+            if validate:
+                try:
+                    validate(u["input"])
+                except ToolError as e:
+                    results[u["id"]] = self._block(u, {"error": str(e)}, is_error=True)
+                    continue
+                except (KeyError, TypeError, ValueError) as e:
+                    results[u["id"]] = self._block(
+                        u, {"error": f"Bad input for {u['name']}: {e!r}. Check the input schema."}, is_error=True)
+                    continue
             ok, note = self.approver(u["name"], u["input"])
             self.tracer.log("approval", tool=u["name"], input=u["input"], approved=ok, note=note)
             if not ok:
@@ -240,6 +253,9 @@ class Agent:
             return self._block(use, {"error": str(e)}, True)
         except (KeyError, TypeError, ValueError) as e:
             return self._block(use, {"error": f"Bad input for {use['name']}: {e!r}. Check the input schema."}, True)
+        except Exception as e:  # never let one tool failure kill the run; the model can adapt
+            self.tracer.log("tool_exception", tool=use["name"], input=use["input"], error=repr(e))
+            return self._block(use, {"error": f"{use['name']} failed: {e!r}. Try different input or another tool."}, True)
 
     def _block(self, use: dict, payload, is_error: bool = False) -> dict:
         full = json.dumps(payload, default=str)
@@ -271,7 +287,7 @@ class Agent:
             messages.append({"role": "user", "content": note})
         resp = self.llm.create(system=self.system, tools=specs, messages=_strip_private(messages),
                                max_tokens=self.max_tokens, tool_choice={"type": "none"})
-        self.budget.steps += 1
+        self.budget.add(resp.usage)
         messages.append({"role": "assistant", "content": resp.content})
         report = "".join(b["text"] for b in resp.content if b["type"] == "text")
         return self._result(report, f"budget: {reason}", messages)

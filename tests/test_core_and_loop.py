@@ -66,6 +66,135 @@ class CoreTools(Base):
         self.assertGreater(r["mean_slippage_days"], 25)
 
 
+class MultiPO(unittest.TestCase):
+    """Split orders: several POs (or a partial PO) against one demand. Own DB so planted cases stay intact."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "m.db")
+        generate(self.db, self.tmp.name)
+        self.t = {t.name: t for t in build_core_tools(ToolContext(self.db, load_pack("piping")))}
+        with connect(self.db) as c:
+            # a healthy open valve demand, comfortably safe with its single reliable PO
+            self.d = c.execute(
+                """SELECT d.demand_id, d.item_id, d.qty, d.need_by, s.supply_id FROM demands d
+                   JOIN items i ON i.item_id=d.item_id JOIN supplies s ON s.demand_id=d.demand_id
+                   WHERE i.item_class='VALVE_GATE' AND s.supplier_id='S02' AND s.status!='DELIVERED'
+                   AND d.qty >= 4 ORDER BY d.need_by DESC LIMIT 1""").fetchone()
+        self.assertIsNotNone(self.d)
+        self.assertNotIn(self.d["demand_id"], self.flagged())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def flagged(self, window=400):
+        r = self.t["find_at_risk"].fn({"project": "PRJ-ALPHA", "window_days": window, "limit": 50})
+        return [i["demand_id"] for i in r["items"]]
+
+    def add_po(self, supply_id, supplier, qty, promised, status="ORDERED"):
+        with connect(self.db) as c:
+            c.execute("INSERT INTO supplies(supply_id, demand_id, item_id, supplier_id, qty, po_date, promised_date, "
+                      "status) VALUES (?,?,?,?,?,?,?,?)",
+                      (supply_id, self.d["demand_id"], self.d["item_id"], supplier, qty, "2026-11-01", promised, status))
+
+    def test_second_late_po_flags_demand_once(self):
+        self.add_po("PO-SPLIT", "S02", None, "2027-12-31")  # promised long after need-by
+        flagged = self.flagged()
+        self.assertEqual(flagged.count(self.d["demand_id"]), 1)
+        detail = self.t["get_demand_detail"].fn({"demand_id": self.d["demand_id"]})
+        self.assertEqual({s["supply_id"] for s in detail["supplies"]}, {self.d["supply_id"], "PO-SPLIT"})
+        self.assertEqual(detail["supplier_id"], "S02")
+        self.assertTrue(any("PO-SPLIT" in r for r in detail["risk_reasons"]))
+        self.assertLess(detail["float_days_forecast"], 0)
+
+    def test_partial_po_leaves_unordered_remainder(self):
+        with connect(self.db) as c:
+            c.execute("UPDATE supplies SET qty=? WHERE supply_id=?", (self.d["qty"] / 2, self.d["supply_id"]))
+        detail = self.t["get_demand_detail"].fn({"demand_id": self.d["demand_id"]})
+        self.assertAlmostEqual(detail["uncovered_qty"], self.d["qty"] / 2)
+        self.assertIsNotNone(detail["uncovered_forecast"])
+        # need-by is far enough out that ordering the remainder today is still in time
+        self.assertGreaterEqual(detail["float_days_forecast"], 14)
+        self.assertFalse(detail["at_risk"])
+
+    def test_partial_po_remainder_too_late_to_order_is_flagged(self):
+        # half delivered, rest never ordered, and now needed in 60 days (gate valve lead is 110)
+        with connect(self.db) as c:
+            c.execute("UPDATE supplies SET qty=?, status='DELIVERED' WHERE supply_id=?", (self.d["qty"] / 2, self.d["supply_id"]))
+            c.execute("UPDATE demands SET need_by='2027-01-25' WHERE demand_id=?", (self.d["demand_id"],))
+        self.assertIn(self.d["demand_id"], self.flagged())
+        detail = self.t["get_demand_detail"].fn({"demand_id": self.d["demand_id"]})
+        self.assertEqual(detail["status"], "NO_PO")
+        self.assertTrue(any(r.startswith(f"no PO for {self.d['qty'] / 2:g} of") for r in detail["risk_reasons"]))
+
+    def test_delivered_split_line_does_not_reopen_or_count(self):
+        with connect(self.db) as c:
+            c.execute("UPDATE supplies SET qty=?, status='DELIVERED' WHERE supply_id=?", (self.d["qty"] / 2, self.d["supply_id"]))
+        self.add_po("PO-REST", "S02", self.d["qty"] / 2, "2027-12-31")
+        detail = self.t["get_demand_detail"].fn({"demand_id": self.d["demand_id"]})
+        self.assertEqual(detail["uncovered_qty"], 0.0)
+        self.assertEqual(detail["status"], "ORDERED")   # driven by the open line, not the delivered one
+        self.assertIn(self.d["demand_id"], self.flagged())
+
+    def test_fully_delivered_split_is_not_open(self):
+        with connect(self.db) as c:
+            c.execute("UPDATE supplies SET qty=?, status='DELIVERED' WHERE supply_id=?", (self.d["qty"] / 2, self.d["supply_id"]))
+        self.add_po("PO-REST", "S02", self.d["qty"] / 2, "2027-12-31", status="DELIVERED")
+        r = self.t["find_at_risk"].fn({"project": "PRJ-ALPHA", "window_days": 400, "limit": 50})
+        before = r["open_demands_scanned"]
+        with connect(self.db) as c:
+            c.execute("UPDATE supplies SET status='ORDERED' WHERE supply_id='PO-REST'")
+        r = self.t["find_at_risk"].fn({"project": "PRJ-ALPHA", "window_days": 400, "limit": 50})
+        self.assertEqual(r["open_demands_scanned"], before + 1)
+
+
+class Retry(unittest.TestCase):
+    def _client(self, outcomes):
+        import io
+        import urllib.request
+        from unittest import mock
+        from lrisk.agent import llm as llm_mod
+
+        calls = []
+
+        def fake_urlopen(req, timeout):
+            calls.append(1)
+            o = outcomes.pop(0)
+            if isinstance(o, BaseException):
+                raise o
+            return io.BytesIO(json.dumps(o).encode())
+
+        patches = [mock.patch.object(urllib.request, "urlopen", fake_urlopen),
+                   mock.patch.object(llm_mod.time, "sleep", lambda s: None)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return llm_mod.AnthropicHTTP("m", api_key="k", max_retries=3), calls
+
+    OK = {"content": [{"type": "text", "text": "hi"}], "stop_reason": "end_turn", "usage": {}}
+
+    def test_read_timeout_and_dropped_connection_are_retried(self):
+        import http.client
+        client, calls = self._client([TimeoutError("read timed out"),
+                                      http.client.RemoteDisconnected("closed"),
+                                      ConnectionResetError(), self.OK])
+        self.assertEqual(client.create(system="s", tools=[], messages=[]).stop_reason, "end_turn")
+        self.assertEqual(len(calls), 4)
+
+    def test_gives_up_after_max_retries(self):
+        client, calls = self._client([TimeoutError()] * 4)
+        with self.assertRaises(TimeoutError):
+            client.create(system="s", tools=[], messages=[])
+        self.assertEqual(len(calls), 4)
+
+    def test_retry_after_http_date_falls_back_to_backoff(self):
+        from lrisk.agent.llm import _retry_wait
+        self.assertEqual(_retry_wait(0, "7"), 7.0)
+        self.assertEqual(_retry_wait(0, "600"), 60.0)
+        w = _retry_wait(1, "Wed, 21 Oct 2026 07:28:00 GMT")
+        self.assertTrue(2 <= w < 3)
+
+
 def agent_with(test: Base, script, approver=lambda n, i: (True, "tester"), **kw):
     ctx = test.ctx()
     llm = ScriptedLLM(script)
@@ -166,6 +295,45 @@ class Loop(Base):
         b = llm.calls[1]["messages"][-1]["content"][0]
         self.assertTrue(b["is_error"])
         self.assertIn("max_tokens", b["content"])
+
+    def test_unexpected_tool_exception_goes_back_to_model(self):
+        script = [
+            LLMResponse([tool_use("t1", "find_at_risk", {"project": "PRJ-ALPHA", "window_days": 10**9})], "tool_use"),
+            LLMResponse([text("done")], "end_turn"),
+        ]
+        agent, llm, _ = agent_with(self, script)
+        res = agent.run("x")  # OverflowError inside the tool must not crash the run
+        self.assertEqual(res.stop, "end_turn")
+        b = llm.calls[1]["messages"][-1]["content"][0]
+        self.assertTrue(b["is_error"])
+        self.assertIn("OverflowError", b["content"])
+
+    def test_invalid_action_is_rejected_before_human_is_asked(self):
+        asked = []
+        d = self.cases["SPEC_REVISION"]["demand_id"]
+        script = [
+            LLMResponse([tool_use("t1", "propose_action", {"demand_id": d, "action_type": "BOGUS", "rationale": "r"}),
+                         tool_use("t2", "propose_action", {"demand_id": "D-XXXX", "action_type": "EXPEDITE",
+                                                           "rationale": "r"})], "tool_use"),
+            LLMResponse([text("done")], "end_turn"),
+        ]
+        agent, llm, _ = agent_with(self, script, approver=lambda n, i: (asked.append(i) or (True, "tester")))
+        res = agent.run("x")
+        self.assertEqual(asked, [])
+        b1, b2 = llm.calls[1]["messages"][-1]["content"]
+        self.assertTrue(b1["is_error"] and "action_type must be one of" in b1["content"])
+        self.assertTrue(b2["is_error"] and "Unknown demand_id" in b2["content"])
+        self.assertEqual(res.approved_actions, [])
+
+    def test_budget_ending_counts_final_call_usage(self):
+        usage = {"input_tokens": 100, "output_tokens": 10}
+        script = [
+            LLMResponse([tool_use("t1", "compute_float", {"need_by": "2026-12-01", "eta": "2026-11-01"})], "tool_use", usage),
+            LLMResponse([text("Partial [R1].")], "end_turn", usage),
+        ]
+        agent, _, _ = agent_with(self, script, budget=Budget(max_steps=1))
+        res = agent.run("x")
+        self.assertEqual((res.budget.steps, res.budget.input_tokens, res.budget.output_tokens), (2, 200, 20))
 
     def test_uncited_numbers_are_flagged(self):
         agent, _, _ = agent_with(self, [LLMResponse([text("7 items are late.\nSee [R9].")], "end_turn")])
