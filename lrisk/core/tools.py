@@ -89,19 +89,23 @@ def supplier_stats(ctx: ToolContext, supplier_id: str | None, item_class: str) -
         "n": len(rows),
         "actual_lead_p50": _percentile(actual, 50),
         "actual_lead_p90": _percentile(actual, 90),
+        "slippage_p90_days": _percentile(slip, 90),   # what the forecast uses
         "mean_slippage_days": round(sum(slip) / len(slip), 1),
         "late_share": round(sum(1 for s in slip if s > 7) / len(slip), 2),
     }
 
 
 def _forecast_supply(ctx: ToolContext, s: dict, item_class: str) -> dict:
-    """Conservative ETA forecast for one open PO."""
+    """Conservative ETA forecast for one open PO: the supplier's own date, pushed back by how late this
+    supplier usually is against its promises (p90 slippage). Slippage carries over between orders of
+    different sizes and shipping modes; total lead times do not (see docs/data-sources.md, backtest)."""
     stated = _d(s["eta"]) or _d(s["promised_date"])
     stats = supplier_stats(ctx, s["supplier_id"], item_class)
-    if "actual_lead_p90" in stats:
-        hist_eta = _d(s["po_date"]) + timedelta(days=stats["actual_lead_p90"])
+    if "slippage_p90_days" in stats:
+        slip = max(0, stats["slippage_p90_days"])
+        hist_eta = _d(s["promised_date"]) + timedelta(days=slip)
         eta = max(stated, hist_eta)
-        method = f"max(stated ETA, PO date + p90 actual lead from {stats['basis']})"
+        method = f"max(stated ETA, promised date + {slip} days p90 slippage from {stats['basis']})"
     else:
         eta, method = stated, "stated ETA (no history)"
     return {"method": method, "eta_forecast": eta.isoformat(), "stats": stats}
@@ -290,10 +294,18 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
         return {"pack": pack.name, "item_class": inp["item_class"], **info}
 
     def find_substitutes(inp: dict) -> dict:
+        need = None
         with connect(ctx.db_path) as c:
             orig = c.execute("SELECT * FROM items WHERE item_id=?", (inp["item_id"],)).fetchone()
             if not orig:
                 raise ToolError(f"Unknown item_id '{inp['item_id']}'.")
+            if inp.get("demand_id"):
+                d = c.execute("SELECT item_id, qty, uom FROM demands WHERE demand_id=?", (inp["demand_id"],)).fetchone()
+                if not d:
+                    raise ToolError(f"Unknown demand_id '{inp['demand_id']}'. Use find_at_risk to get valid ids.")
+                if d["item_id"] != inp["item_id"]:
+                    raise ToolError(f"Demand {inp['demand_id']} is for item {d['item_id']}, not {inp['item_id']}.")
+                need = d["qty"]
             stock = c.execute(
                 """SELECT i.*, v.location, v.qty_available FROM inventory v JOIN items i ON i.item_id=v.item_id
                    WHERE i.item_class=? AND v.qty_available>0""",
@@ -306,9 +318,21 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
             if s["item_id"] == orig["item_id"]:
                 ok, note = True, "exact item in stock"
             if ok:
-                out.append({"item_id": s["item_id"], "description": s["description"], "location": s["location"],
-                            "qty_available": s["qty_available"], "note": note})
-        return {"item_id": inp["item_id"], "candidates": out, "count": len(out)}
+                cand = {"item_id": s["item_id"], "description": s["description"], "location": s["location"],
+                        "qty_available": s["qty_available"], "note": note}
+                if need is not None:
+                    cand["covers_need"] = s["qty_available"] >= need
+                    if not cand["covers_need"]:
+                        cand["qty_short"] = need - s["qty_available"]
+                out.append(cand)
+        # those that cover the whole need first, then the exact item; the pack's notes (e.g. approvals
+        # needed) are for the agent to weigh, so core does not rank on them
+        out.sort(key=lambda x: (not x.get("covers_need", True), x["note"] != "exact item in stock"))
+        res = {"item_id": inp["item_id"], "candidates": out, "count": len(out),
+               "note": "Stock is not reserved: check it is not already promised to another demand before using it."}
+        if need is not None:
+            res["qty_needed"] = need
+        return res
 
     def get_market_signals(inp: dict) -> dict:
         cls = inp.get("item_class")
@@ -375,7 +399,8 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
              "be split across several) with supplier ETA and ETA forecast with its method, and any quantity not yet ordered.",
              S({"demand_id": {"type": "string"}}, ["demand_id"]), get_demand_detail),
         Tool("get_supplier_history",
-             "Lead-time track record of a supplier for an item class: p50/p90 actual lead days, mean slippage, share of late orders.",
+             "Lead-time track record of a supplier for an item class: p50/p90 actual lead days, p90 and mean slippage "
+             "(days late against promise), share of late orders.",
              S({"supplier_id": {"type": "string"}, "item_class": {"type": "string"}}, ["supplier_id", "item_class"]),
              get_supplier_history),
         Tool("compute_float",
@@ -386,8 +411,10 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
              S({"item_class": {"type": "string"}}, ["item_class"]), lookup_item_class),
         Tool("find_substitutes",
              "Stock on hand that could cover this item: exact matches or substitutes allowed by the domain rules, with notes "
-             "(some substitutes need engineering approval).",
-             S({"item_id": {"type": "string"}}, ["item_id"]), find_substitutes),
+             "(some substitutes need engineering approval). Pass demand_id to see whether each one covers the quantity needed.",
+             S({"item_id": {"type": "string"},
+                "demand_id": {"type": "string", "description": "Optional: the demand to cover, for the quantity check."}},
+               ["item_id"]), find_substitutes),
         Tool("get_market_signals",
              "Market context for an item class from public data: supply-chain pressure and producer-price trends "
              "(latest value, 3- and 12-month change). Advisory only: it never changes forecasts or risk flags.",

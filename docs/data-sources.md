@@ -52,7 +52,7 @@ The backtest replays history in date order. Each order is forecast using only th
 and the forecast is then compared with what actually happened. "Late" means more than 7 days after the
 promised date.
 
-| | Current rule: max(promise, p90 of past **lead times**) | Alternative: promise + p90 of past **slippage** |
+| | Old rule: max(promise, p90 of past **lead times**) | Slippage rule (now live): promise + p90 of past **slippage** |
 | --- | --- | --- |
 | Orders flagged | 84% | 15% |
 | Late orders caught (recall) | 85% | 42% |
@@ -72,7 +72,8 @@ alternative 91% recall and 74% precision.
    7 days after it, so it flatters the promise. That makes USAID a weak test of catching late orders, and
    a real test needs your ERP's original promise dates.
 
-**Decision needed:** switch the live forecast to the slippage rule. That changes which items the tool flags, so it is
-a separate change from this import work. Rerun the backtest on ERP history first if it is available.
+**Decided 28 Nov 2026: the live forecast now uses the slippage rule.** On the sample piping data it
+flags exactly the planted scenarios and no decoys. Rerun this backtest on ERP history as soon as it is
+available, since USAID's revised dates make it a weak test.
 
 Rerun with `python -m lrisk.cli backtest --db data/usaid.db`.

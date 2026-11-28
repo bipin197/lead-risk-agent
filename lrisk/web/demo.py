@@ -91,7 +91,7 @@ class DemoLLM:
         no_po = [i for i in top if i.get("status") == "NO_PO" and not _find(h, "find_substitutes", item_id=i["item_id"])]
         if no_po:
             return self._reply(messages, [text("Nothing is on order for some of these. Checking stock for substitutes.")]
-                               + [tool_use(self._id(), "find_substitutes", {"item_id": i["item_id"]}) for i in no_po])
+                               + [tool_use(self._id(), "find_substitutes", {"item_id": i["item_id"], "demand_id": i["demand_id"]}) for i in no_po])
 
         proposals = [r for r in h if r["name"] == "propose_action"]
         if not proposals:

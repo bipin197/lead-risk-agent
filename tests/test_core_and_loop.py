@@ -9,7 +9,7 @@ from lrisk.agent.loop import Agent, Budget, Compactor
 from lrisk.agent.prompt import build_system_prompt
 from lrisk.agent.trace import Tracer
 from lrisk.core.db import connect
-from lrisk.core.tools import ToolContext, build_core_tools
+from lrisk.core.tools import ToolContext, ToolError, build_core_tools
 from lrisk.data.generate_piping import generate
 from lrisk.packs.base import load_pack
 
@@ -38,9 +38,8 @@ class CoreTools(Base):
         r = self.tools()["find_at_risk"].fn({"project": "PRJ-ALPHA", "limit": 50})
         flagged = {i["demand_id"] for i in r["items"]}
         expected = {c["demand_id"] for c in self.gt["cases"] if c["flag"]}
-        not_expected = {c["demand_id"] for c in self.gt["cases"] if not c["flag"]}
-        self.assertTrue(expected <= flagged, expected - flagged)
-        self.assertFalse(flagged & not_expected)
+        self.assertEqual(flagged, expected)   # every planted case, no decoy, and nothing else
+        self.assertEqual(r["total_at_risk"], len(expected))
 
     def test_outside_window_appears_when_widened(self):
         r = self.tools()["find_at_risk"].fn({"project": "PRJ-ALPHA", "window_days": 260, "limit": 50})
@@ -60,6 +59,18 @@ class CoreTools(Base):
         self.assertIn(c["expected_substitute"], by_id)
         self.assertTrue(any("ENGINEERING APPROVAL" in x["note"] for x in r["candidates"]))
         self.assertFalse(any('3"' in x["description"] for x in r["candidates"]))  # size mismatch excluded
+
+    def test_substitutes_check_quantity_against_the_demand(self):
+        c = self.cases["NO_PO_SUBSTITUTE"]
+        t = self.tools()["find_substitutes"]
+        r = t.fn({"item_id": c["item_id"], "demand_id": c["demand_id"]})
+        self.assertEqual(r["qty_needed"], 30)
+        by_id = {x["item_id"]: x for x in r["candidates"]}
+        self.assertTrue(by_id[c["expected_substitute"]]["covers_need"])  # the 40 in stock covers the 30 needed
+        short = [x for x in r["candidates"] if not x["covers_need"]]
+        self.assertTrue(all(x["qty_short"] == 30 - x["qty_available"] for x in short))
+        with self.assertRaises(ToolError):
+            t.fn({"item_id": c["item_id"], "demand_id": self.cases["SPEC_REVISION"]["demand_id"]})
 
     def test_slipping_supplier_history(self):
         r = self.tools()["get_supplier_history"].fn({"supplier_id": "S01", "item_class": "VALVE_GATE"})
@@ -284,6 +295,43 @@ class Loop(Base):
         agent.run("x")
         recalled = llm.calls[3]["messages"][-1]["content"][0]["content"]
         self.assertIn('"recalled": "R1"', recalled)
+
+    def test_refs_follow_the_models_order_not_finish_order(self):
+        import time
+        from lrisk.core.tools import Tool
+        def slow(inp):   # the first call finishes last
+            time.sleep(inp["wait"])
+            return {"waited": inp["wait"]}
+        tool = Tool("slow", "waits", {"type": "object", "properties": {"wait": {"type": "number"}}}, slow)
+        script = [LLMResponse([tool_use("a", "slow", {"wait": 0.2}), tool_use("b", "slow", {"wait": 0.0}),
+                               tool_use("c", "slow", {"wait": 0.1})], "tool_use"),
+                  LLMResponse([text("done [R1]")], "end_turn")]
+        llm = ScriptedLLM(script)
+        Agent(llm, [tool], "sys", lambda n, i: (True, "t")).run("x")
+        refs = [json.loads(b["content"])["ref"] for b in llm.calls[1]["messages"][-1]["content"]]
+        self.assertEqual(refs, ["R1", "R2", "R3"])
+
+    def test_reusing_an_agent_starts_each_run_clean(self):
+        d = self.cases["SPEC_REVISION"]["demand_id"]
+        one_run = lambda: [
+            LLMResponse([tool_use("t1", "propose_action", {"demand_id": d, "action_type": "RESEQUENCE_WORK",
+                                                           "rationale": "late [R1]"})], "tool_use"),
+            LLMResponse([text("done [R1]")], "end_turn")]
+        agent, llm, _ = agent_with(self, one_run() + one_run(), max_tokens=100)
+        agent.budget.max_steps = 5
+        first, second = agent.run("q1"), agent.run("q2")
+        self.assertEqual((len(first.approved_actions), len(second.approved_actions)), (1, 1))
+        self.assertEqual((second.budget.steps, second.budget.max_steps), (2, 5))
+        self.assertEqual(agent.store.refs(), {"R1"})                  # evidence from q1 is not carried into q2
+
+    def test_recalling_the_same_ref_is_capped(self):
+        script = [LLMResponse([tool_use("t1", "compute_float", {"need_by": "2027-01-10", "eta": "2027-01-01"})], "tool_use")]
+        script += [LLMResponse([tool_use(f"r{i}", "recall_result", {"ref": "R1"})], "tool_use") for i in range(3)]
+        script += [LLMResponse([text("float 9 days [R1]")], "end_turn")]
+        agent, llm, _ = agent_with(self, script)
+        agent.run("x")
+        last = json.loads(llm.calls[4]["messages"][-1]["content"][0]["content"])
+        self.assertIn("already recalled 2 times", last["data"]["error"])
 
     def test_max_tokens_with_partial_tool_call(self):
         script = [

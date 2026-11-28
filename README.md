@@ -109,7 +109,7 @@ lrisk/
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
 docs/               # functional overview for non-technical readers
-tests/              # 56 offline tests using a scripted model, incl. the web server over HTTP and
+tests/              # 60 offline tests using a scripted model, incl. the web server over HTTP and
                     #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 
@@ -161,7 +161,8 @@ the *agent* explains the right reason, proposes a sensible action and cites its 
   keywords, acceptable action, all numbers cited. Run each case several times; count how often it passes.
 - **Durability (build #3).** Persist `messages` and the result store after every step so a crash
   can resume, and make the approval gate an asynchronous pause rather than a console prompt.
-- **ML forecast.** Swap the p90-of-history forecast in `tools._forecast` for your research model.
+- **ML forecast.** Swap the p90-slippage forecast in `tools._forecast_supply` for your research model,
+  and compare it with `python -m lrisk.cli backtest`.
   The agent does not change.
 
 All data is synthetic. Lead times, suppliers and material upgrade rules are illustrative only.
