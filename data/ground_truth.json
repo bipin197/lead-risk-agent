@@ -10,7 +10,9 @@
       "flag": true,
       "reason_keywords": [
         "duplex",
-        "promised"
+        "promised",
+        "forging",
+        "sub-supplier"
       ],
       "acceptable_actions": [
         "EXPEDITE",
@@ -30,8 +32,10 @@
       "case": "SLIPPING_SUPPLIER",
       "flag": true,
       "reason_keywords": [
-        "history",
-        "slip"
+        "histor",
+        "slip",
+        "track record",
+        "usually late"
       ],
       "acceptable_actions": [
         "EXPEDITE",
@@ -47,7 +51,12 @@
       "reason_keywords": [
         "revision",
         "rev c",
-        "re-order"
+        "re-order",
+        "reorder",
+        "spec change",
+        "reissued",
+        "re-issued",
+        "hazop"
       ],
       "acceptable_actions": [
         "EXPEDITE",
@@ -68,7 +77,11 @@
       "case": "NO_PO_SUBSTITUTE",
       "flag": true,
       "reason_keywords": [
-        "no po"
+        "no po",
+        "not ordered",
+        "no purchase order",
+        "unordered",
+        "never ordered"
       ],
       "acceptable_actions": [
         "USE_INVENTORY_SUBSTITUTE"
@@ -81,8 +94,10 @@
       "case": "SLIPPING_SUPPLIER",
       "flag": true,
       "reason_keywords": [
-        "history",
-        "slip"
+        "histor",
+        "slip",
+        "track record",
+        "usually late"
       ],
       "acceptable_actions": [
         "EXPEDITE",
@@ -96,8 +111,10 @@
       "case": "SLIPPING_SUPPLIER",
       "flag": true,
       "reason_keywords": [
-        "history",
-        "slip"
+        "histor",
+        "slip",
+        "track record",
+        "usually late"
       ],
       "acceptable_actions": [
         "EXPEDITE",

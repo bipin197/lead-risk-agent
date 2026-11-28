@@ -144,12 +144,13 @@ lrisk/
     pipeline.py     # ingest(): approved mapping -> load; otherwise the agent drafts -> PR
     mappings/       # mappings; only the copies merged into main count as approved
   config.py         # reads known settings and keys from .env as plain text
+  evals.py          # run the agent on the sample project and score it against the planted cases
   web/
     server.py       # local HTTP server: runs in threads, approval gate waits on the browser
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
 docs/               # functional overview and data-source decisions, for non-technical readers
-tests/              # 78 offline tests using a scripted model, incl. the web server over HTTP and
+tests/              # 84 offline tests using a scripted model, incl. the web server over HTTP and
                     #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 
@@ -170,6 +171,36 @@ from a supplier's track record) and `inventory` (needed for substitutes).
 `data/ground_truth.json` lists the demand ids, expected flags and acceptable actions.
 The deterministic tools already find exactly the right set. The interesting question is whether
 the *agent* explains the right reason, proposes a sensible action and cites its evidence.
+
+## Measuring the agent
+
+```bash
+python -m lrisk.cli eval --runs 3 --label my-change        # run the agent 3 times and score each run
+python -m lrisk.cli eval --compare runs/evals/A.json runs/evals/B.json
+python -m lrisk.cli eval --rescore runs/evals/A.json       # re-score saved runs after a scoring change
+```
+
+Each run uses a fresh copy of the sample project, approves every proposal (so the score reflects the
+model's first choice), and is scored against `data/ground_truth.json` on seven checks:
+
+- every planted item found
+- no decoy reported
+- the right reason given (keywords per case)
+- each item investigated (`get_demand_detail` called)
+- an acceptable action proposed
+- the in-stock substitute found and used
+- no citation of a ref that does not exist
+
+Traces and results go to `runs/evals/`. A change to the prompt, tools or model is worth making only if
+it holds up here over several runs.
+
+First result (Azure GPT-4.1, 3 runs each): the original prompt scored **0.55**. The model scanned once
+and wrote the report, with no investigation, no actions and one invented reason. An ordered checklist in
+the prompt (scan, investigate every late item, check history and substitutes, propose for every late
+item, then report) scored **1.00** on all three runs, at about 8 steps and 40k input tokens per run.
+
+This is a small eval: six planted cases on one project, scored by keywords. It catches a lazy or
+inventive model, but it cannot prove the agent right on real data.
 
 ## What to read, in order
 
@@ -197,8 +228,6 @@ the *agent* explains the right reason, proposes a sensible action and cites its 
 
 - **Pack 2 (electrical or FMCG).** Add `packs/<name>/` and a generator. If you need to change
   `agent/` or `core/` to do it, the abstraction leaked; that is the lesson.
-- **Build #2 (evals).** Score runs against `ground_truth.json`: right items flagged, right reason
-  keywords, acceptable action, all numbers cited. Run each case several times; count how often it passes.
 - **Durability (build #3).** Persist `messages` and the result store after every step so a crash
   can resume, and make the approval gate an asynchronous pause rather than a console prompt.
 - **ML forecast.** Swap the p90-slippage forecast in `tools._forecast_supply` for your research model,

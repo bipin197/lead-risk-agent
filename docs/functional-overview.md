@@ -150,7 +150,7 @@ This is a working prototype on sample data, not a production tool. Know these li
 - **Approval happens on one screen.** The person running it approves each action there and then, in the browser. The run waits up to 30 minutes for an answer, then treats the action as rejected. There is no approval queue, no notification, no delegation and no login, so it is for one person on their own computer.
 - **Approved actions are only recorded.** Nobody is told, and nothing is sent to suppliers.
 - **No memory between runs.** Each question starts fresh, and it does not learn from past approvals or rejections.
-- **AI quality not yet measured.** The rules are tested against the planted scenarios, but how well the AI explains and recommends has not yet been scored.
+- **AI quality measured only on sample data.** An automatic check runs the tool on the sample project several times and scores whether it finds the planted items, gives the right reason, proposes an acceptable action, finds the stock substitute and cites its evidence. With improved instructions, the Azure GPT-4.1 model scored full marks on three runs; before the change it skipped the investigation and proposed nothing. Six planted cases cannot prove it right on your data.
 
 ## Glossary
 

@@ -311,7 +311,7 @@ class Agent:
         unknown = cited - self.store.refs()
         uncited = [ln.strip() for ln in report.splitlines()
                    if re.search(r"\d", ln) and "[R" not in ln and not ln.lstrip().startswith("#") and ln.strip()]
-        self.tracer.log("run_end", stop=stop, steps=self.budget.steps, input_tokens=self.budget.input_tokens,
+        self.tracer.log("run_end", report=report, stop=stop, steps=self.budget.steps, input_tokens=self.budget.input_tokens,
                         output_tokens=self.budget.output_tokens, cited=sorted(cited), unknown_refs=sorted(unknown),
                         uncited_numeric_lines=len(uncited))
         return RunResult(report, stop, self.budget, cited, unknown, uncited,

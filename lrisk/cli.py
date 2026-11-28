@@ -80,7 +80,33 @@ def main(argv=None):
     b.add_argument("--db", default="data/usaid.db")
     b.add_argument("--rule", choices=["lead", "slippage", "both"], default="both")
     b.add_argument("--json", action="store_true", help="print the full result as JSON")
+    e = sub.add_parser("eval", help="run the agent on the sample project and score it against the planted cases")
+    e.add_argument("--runs", type=int, default=3)
+    e.add_argument("--label", default="eval", help="a name for this configuration, used in the results file")
+    e.add_argument("--max-steps", type=int, default=15)
+    e.add_argument("--compare", nargs="+", metavar="RESULTS_JSON", help="compare earlier results instead of running")
+    e.add_argument("--rescore", metavar="RESULTS_JSON", help="score earlier runs again from their traces (no model calls)")
+    add_model_args(e)
     args = p.parse_args(argv)
+
+    if args.cmd == "eval":
+        from lrisk.evals import compare, format_summary, run_eval
+        if args.compare:
+            print(compare(args.compare))
+            return
+        if args.rescore:
+            from lrisk.evals import rescore
+            print(format_summary(rescore(args.rescore)))
+            return
+        try:
+            label = llm_settings(args.provider, args.model).label
+            make_llm(args.provider, args.model)   # fail early with what is missing
+        except RuntimeError as err:
+            raise SystemExit(str(err))
+        s = run_eval(lambda: make_llm(args.provider, args.model), args.runs, max_steps=args.max_steps,
+                     label=args.label, model_label=label)
+        print(format_summary(s))
+        return
 
     if args.cmd == "serve":
         return serve(args)
