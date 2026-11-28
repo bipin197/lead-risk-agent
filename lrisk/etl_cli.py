@@ -35,6 +35,15 @@ def _mapping_status(approval, sid: str) -> str:
     return "approved mapping" if ok else "not approved"
 
 
+def _api_message(e: Exception) -> str:
+    """The API's own error message, without the raw JSON around it."""
+    text = str(e)
+    try:
+        return json.loads(text.split(": ", 1)[1])["error"]["message"]
+    except (IndexError, KeyError, TypeError, ValueError):
+        return text
+
+
 def sources_command(args, model):
     try:
         approval = GitApproval(MAPPINGS_DIR)
@@ -57,6 +66,11 @@ def ingest_command(args, model):
                      tracer=Tracer(trace), max_steps=args.max_steps, model_label=args.model or model)
     except (IngestStop, SourceError, LoadError, ApprovalError) as e:
         raise SystemExit(f"Stopped: {e}")
+    except RuntimeError as e:   # the model API refused (billing, bad key, overload after retries)
+        if not str(e).startswith("API error"):
+            raise
+        raise SystemExit(f"Stopped: the model API refused the request, so no mapping was drafted and nothing "
+                         f"was loaded.\n{_api_message(e)}\nTrace: {trace}")
     if res.agent_report:
         print("\n" + res.agent_report + "\n" + "-" * 70)
     if res.pr_url:
