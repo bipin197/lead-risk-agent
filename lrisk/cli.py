@@ -89,6 +89,12 @@ def main(argv=None):
     rp.add_argument("--window-days", type=int, default=120)
     rp.add_argument("--buffer-days", type=int, default=14)
     rp.add_argument("--out", default="site", help="folder to write index.html into")
+    ga = sub.add_parser("github-ask", help="(for the workflow) answer an `ask` issue; reads ISSUE_NUMBER/TITLE/BODY")
+    ga.add_argument("--db", default="data/lrisk.db")
+    ga.add_argument("--max-steps", type=int, default=15)
+    add_model_args(ga)
+    gd = sub.add_parser("github-decide", help="(for the workflow) record /approve or /reject on a proposed-action issue")
+    gd.add_argument("--db", default="data/lrisk.db")
     e = sub.add_parser("eval", help="run the agent on the sample project and score it against the planted cases")
     e.add_argument("--runs", type=int, default=3)
     e.add_argument("--label", default="eval", help="a name for this configuration, used in the results file")
@@ -105,6 +111,25 @@ def main(argv=None):
         require_schema(args.db)
         path = build(args.db, args.out, args.history_db, args.project, args.window_days, args.buffer_days)
         print(f"Wrote {path}")
+        return
+
+    if args.cmd in ("github-ask", "github-decide"):
+        # Issue text arrives in environment variables set by the workflow, never on a command line.
+        from lrisk import github_issues as gi
+        require_schema(args.db)
+        issue = int(os.environ["ISSUE_NUMBER"])
+        if args.cmd == "github-ask":
+            try:
+                llm = make_llm(args.provider, args.model)
+            except RuntimeError as err:
+                raise SystemExit(str(err))
+            out = gi.ask(issue, os.environ.get("ISSUE_TITLE", ""), os.environ.get("ISSUE_BODY", ""), db=args.db,
+                         llm=llm, max_steps=args.max_steps,
+                         trace_path=Path("runs") / f"ask-{issue}-{datetime.now():%Y%m%d-%H%M%S}.jsonl")
+            print(f"Answered #{issue}: {len(out['proposals'])} proposed action(s) opened as {out['issues']}.")
+        else:
+            print(gi.decide(issue, os.environ.get("ISSUE_BODY", ""), os.environ.get("COMMENT_BODY", ""),
+                            os.environ["ACTOR"], db=args.db))
         return
 
     if args.cmd == "eval":

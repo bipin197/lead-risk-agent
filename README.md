@@ -146,12 +146,13 @@ lrisk/
   config.py         # reads known settings and keys from .env as plain text
   evals.py          # run the agent on the sample project and score it against the planted cases
   report.py         # static, read-only report page (rules only) for GitHub Pages
+  github_issues.py  # ask through an `ask` issue; /approve or /reject on proposed-action issues
   web/
     server.py       # local HTTP server: runs in threads, approval gate waits on the browser
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
 docs/               # functional overview and data-source decisions, for non-technical readers
-tests/              # 93 offline tests using a scripted model, incl. the web server over HTTP and
+tests/              # 98 offline tests using a scripted model, incl. the web server over HTTP and
                     #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 
@@ -217,6 +218,29 @@ Two workflows run the checks automatically:
     variables `LRISK_PROVIDER`, `LRISK_LLM_BASE_URL` and `LRISK_MODEL`.
   - **Without a key:** the job is skipped with a notice.
   - **Forks:** pull requests from forks never receive the secret.
+
+### Asking and approving through GitHub Issues
+
+No server needed: the agent works through issues.
+
+1. **Ask.** Open an issue with the **Ask the agent** template (it adds the `ask` label). The title is the
+   question. Within a few minutes the agent answers in a comment, with the evidence behind each cited
+   ref in a collapsible section.
+2. **Review.** Each action it proposes becomes its own `proposed-action` issue: the action, the demand,
+   and the agent's reasoning.
+3. **Decide.** Comment `/approve` or `/reject <reason>` on it. The decision is recorded in the action log
+   (`data/lrisk.db` on the `data` release) with your GitHub name. The issue is then labelled and closed.
+
+Notes:
+- **Who can trigger it:** only the repository owner, members and collaborators can make the agent run or
+  record a decision. Anyone else's issues and comments are ignored, so they cannot spend model credit.
+- **Proposals wait:** the agent cannot approve anything. In these runs, proposals queue for review
+  instead of waiting at the approval gate.
+- **Untrusted text:** issue text is passed to the code as data, never pasted into a script. The agent's
+  words are escaped in proposal issues, so they cannot fake a proposal.
+- **Public:** everything is visible to anyone, so use sample or public data only.
+- **Model settings:** the same as for the evaluation (the `AZURE_OPENAI_API_KEY` secret and `LRISK_*` variables).
+- **Asking again:** each issue is answered once; open a new issue to ask again.
 
 ### Report page (GitHub Pages)
 
