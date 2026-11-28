@@ -5,12 +5,12 @@
   "rationale": "This mapping to supply_history loads purchase order line history for health commodities from USAID SCMS. It:\n- Filters out rows where PO Sent to Vendor Date is 'N/A - From RDC', 'Date Not Captured', or 'Pre-PQ Process', as those lack valid PO date for lead-time calculation. [R1][R3][R4][R5]\n- Maps Vendor using a stable id (scms_ prefix + slug), Vendor, Product Group to item_class, and parses PO sent dates with mm/dd/yyyy or dd/mm/yyyy.\n- Scheduled and actual delivery dates parsed from '%d-%b-%y' format. Calculates promised and actual lead days from PO date.\n- Rows where promised or actual lead days are negative (delivery or promise before PO) are rejected. [R10]\n- Loads 4,587 rows, rejects 5 (mainly negative lead-time), filters out 5,732 rows (mainly missing PO date). Reviewer should check date parsing logic and handling of corner cases/negatives.\n- Stats match expectations: 68 suppliers, item_class codes as in Product Group, PO date range 2006-2015.\nReferences: [R1] profile_source, [R2] describe_target, [R3-R5] sample checks, [R10] dry-run.",
   "dry_run": {
     "rows_read": 10324,
-    "filtered_out": 5732,
-    "rejected": 5,
-    "reject_share": 0.001,
+    "filtered_out": 5404,
+    "rejected": 333,
+    "reject_share": 0.068,
     "loadable": 4587
   },
-  "mapping_sha": "174d93bc7ecd5456",
+  "mapping_sha": "4febe365de0811de",
   "mapping": {
     "target": "supply_history",
     "null_values": [
@@ -20,13 +20,9 @@
     ],
     "filters": [
       {
-        "op": "not_in",
-        "column": "PO Sent to Vendor Date",
-        "values": [
-          "N/A - From RDC",
-          "Date Not Captured",
-          "Pre-PQ Process"
-        ]
+        "column": "Fulfill Via",
+        "op": "equals",
+        "value": "Direct Drop"
       }
     ],
     "fields": {
@@ -47,8 +43,7 @@
         "op": "date",
         "column": "PO Sent to Vendor Date",
         "formats": [
-          "%m/%d/%Y",
-          "%d/%m/%Y"
+          "%m/%d/%Y"
         ]
       },
       "_scheduled_delivery_date": {
@@ -77,5 +72,9 @@
       }
     },
     "max_reject_share": 0.2
-  }
+  },
+  "review_changes": [
+    "Filter on Fulfill Via = Direct Drop (supplier orders) instead of on the PO date's placeholder values, so the 328 direct orders with no PO date are counted as rejected rather than silently filtered out.",
+    "PO date format %m/%d/%Y only; the %d/%m/%Y fallback would silently accept a day/month date in a later file."
+  ]
 }
