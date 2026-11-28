@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Launch the lead-time risk agent's web UI locally.
 #
-#   ./run.sh                 # with Claude if ANTHROPIC_API_KEY is set (env or .env), else demo mode
+#   ./run.sh                 # with the model set up in .env or the environment (any vendor), else demo mode
 #   ./run.sh --demo          # scripted stand-in for the model, no API key needed
 #   ./run.sh --reset-data    # rebuild the sample database first (clears recorded actions)
 #   ./run.sh --port 9000     # any other option is passed to `lrisk.cli serve` (see --help)
@@ -39,20 +39,19 @@ for arg in "$@"; do
   esac
 done
 
-# ---- API key: environment first, then a local .env (only the two keys we use; nothing is executed)
-if [ -z "${ANTHROPIC_API_KEY:-}" ] && [ -f .env ]; then
-  while IFS='=' read -r key value; do
-    value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
-    case "$key" in
-      ANTHROPIC_API_KEY) export ANTHROPIC_API_KEY="$value" ;;
-      LRISK_MODEL) export LRISK_MODEL="$value" ;;
-    esac
-  done < <(grep -E '^(ANTHROPIC_API_KEY|LRISK_MODEL)=' .env || true)
-fi
-if [ "$DEMO" -eq 0 ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-  echo "No ANTHROPIC_API_KEY found (environment or .env), so starting in demo mode."
-  echo "To use Claude: export ANTHROPIC_API_KEY=... or put ANTHROPIC_API_KEY=... in .env, then rerun."
-  DEMO=1
+# ---- model: any vendor (see README "Choosing a model"). Python reads .env as plain text, never executes it.
+if [ "$DEMO" -eq 0 ]; then
+  PROBLEM="$("$PY" -c 'from lrisk.config import load_dotenv; load_dotenv()
+from lrisk.agent.llm import llm_settings
+try:
+    print(llm_settings().problem() or "")
+except RuntimeError as e:
+    print(e)' 2>&1 | tail -1 || true)"   # a failure here must not end the script silently
+  if [ -n "$PROBLEM" ]; then
+    echo "No model is set up ($PROBLEM), so starting in demo mode."
+    echo "To use a real model, put its settings in .env (see README, 'Choosing a model'), then rerun."
+    DEMO=1
+  fi
 fi
 
 # ---- sample data: build if missing, rebuild if asked or if the schema is out of date

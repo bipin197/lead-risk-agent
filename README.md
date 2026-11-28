@@ -1,7 +1,8 @@
 # Lead-time risk agent (build #1: the agent loop, by hand)
 
-A materials lead-time risk agent with **no agent framework and no SDK**: one HTTPS call to the
-Messages API, and everything else written by hand so you can see how it works.
+A materials lead-time risk agent with **no agent framework and no SDK**: one HTTPS call per model
+turn, and everything else written by hand so you can see how it works. It runs on Claude by default
+and on any vendor with an OpenAI-compatible API (see [Choosing a model](#choosing-a-model)).
 Python 3.10+, standard library only.
 
 Not a developer? Read the [functional overview](docs/functional-overview.md): what the tool does,
@@ -10,22 +11,51 @@ how it decides an item is at risk, and where people stay in control, in plain la
 ```bash
 python -m lrisk.cli init                                  # synthetic piping data -> data/lrisk.db
 python -m unittest discover -s tests -v                   # offline tests, no API key needed
-export ANTHROPIC_API_KEY=...
+export ANTHROPIC_API_KEY=...                              # or put it in .env; or use another vendor
 python -m lrisk.cli ask "Which items on PRJ-ALPHA are at risk, and what should we do?"
 ```
 
-Options: `--model` (default `claude-sonnet-5-5`, or set `LRISK_MODEL`), `--max-steps`,
-`--max-tokens-total`, `--compact-at`. Every run writes a step-by-step trace to `runs/*.jsonl`.
+Options: `--provider`, `--model`, `--max-steps`, `--max-tokens-total`, `--compact-at`. Every run
+writes a step-by-step trace to `runs/*.jsonl`.
+
+### Choosing a model
+
+Put the settings in `.env` in the project folder (git ignores it; it is read as plain text and
+never executed, and anything already set in your environment wins):
+
+```bash
+# Claude (the default): only the key is needed
+ANTHROPIC_API_KEY=sk-ant-...
+
+# Any other vendor: name the vendor, its key, and the model you want
+LRISK_PROVIDER=openai          # openai | gemini | mistral | deepseek | groq | openrouter | ollama | openai_compatible
+OPENAI_API_KEY=...             # GEMINI_API_KEY, MISTRAL_API_KEY, DEEPSEEK_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY
+LRISK_MODEL=...                # the vendor's model name; required, because model names change too often to guess
+```
+
+- `ollama` runs a local model at `http://localhost:11434/v1` with no key.
+- `openai_compatible` is for any other service that speaks the same API (for example a company
+  gateway): also set `LRISK_LLM_BASE_URL` (ending in `/v1`) and `LRISK_LLM_API_KEY`.
+- `--provider` and `--model` on `ask`, `serve` and `ingest` override `.env` for one run.
+
+How it works: the agent loop keeps one internal format (Anthropic-style content blocks), and
+`lrisk/agent/llm.py` translates it to and from each vendor's wire format, including tool calls and
+tool results. Nothing else changes: the same tools, approval gate, evidence refs and checks apply.
+
+**Quality differs between models.** The prompts were written and tested with Claude. Other models
+may call tools less reliably, cite evidence less carefully or stop early. The report's checks
+(unknown refs, numbers without a citation) will show some of this; judge a new model on a few runs
+before relying on it.
 
 ### In the browser
 
-The quickest way: `./run.sh`. It finds Python 3.10+, builds the sample database if needed, reads
-`ANTHROPIC_API_KEY` from your environment or `.env` (demo mode if there is none) and opens the page.
+The quickest way: `./run.sh`. It finds Python 3.10+, builds the sample database if needed, uses the
+model set up in `.env` or your environment (demo mode, with the reason, if none is) and opens the page.
 `./run.sh --demo` forces demo mode, `./run.sh --reset-data` rebuilds the data, `./run.sh --help` lists the rest.
 Or run the server directly:
 
 ```bash
-python -m lrisk.cli serve           # opens http://localhost:8765 (needs ANTHROPIC_API_KEY)
+python -m lrisk.cli serve           # opens http://localhost:8765 (needs a model set up)
 python -m lrisk.cli serve --demo    # same page, scripted stand-in for the model: no API key needed
 ```
 
@@ -77,7 +107,8 @@ why, and what the first backtest on real history found.
 ```
 lrisk/
   agent/            # knows nothing about the domain
-    llm.py          # raw HTTP client (retries, backoff) + ScriptedLLM for offline tests
+    llm.py          # raw HTTP clients: Anthropic + any OpenAI-compatible vendor (translates tool calls),
+                    #   shared retries/backoff, make_llm() from settings, ScriptedLLM for offline tests
     loop.py         # THE LOOP: stop reasons, parallel tools, approval gate, evidence refs,
                     #   compaction + recall, budget with a graceful ending
     prompt.py       # system prompt = generic rules + the pack's guidance text
@@ -104,12 +135,13 @@ lrisk/
     approval.py     # approved = merged into origin/main; opens PRs from a temporary worktree
     pipeline.py     # ingest(): approved mapping -> load; otherwise the agent drafts -> PR
     mappings/       # mappings; only the copies merged into main count as approved
+  config.py         # reads known settings and keys from .env as plain text
   web/
     server.py       # local HTTP server: runs in threads, approval gate waits on the browser
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
-docs/               # functional overview for non-technical readers
-tests/              # 60 offline tests using a scripted model, incl. the web server over HTTP and
+docs/               # functional overview and data-source decisions, for non-technical readers
+tests/              # 73 offline tests using a scripted model, incl. the web server over HTTP and
                     #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 

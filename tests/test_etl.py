@@ -272,8 +272,9 @@ class Pipeline(Tmp):
 
     def test_no_mapping_and_no_model_explains_what_to_do(self):
         with self.assertRaises(IngestStop) as e:
-            self.go()
-        self.assertIn("ANTHROPIC_API_KEY", str(e.exception))
+            self.go(model_problem="OPENAI_API_KEY is not set (in the environment or .env)")
+        self.assertIn("OPENAI_API_KEY is not set", str(e.exception))
+        self.assertIn("Choosing a model", str(e.exception))
 
 
 class ImportAgent(Pipeline):
@@ -489,10 +490,10 @@ class CommandLine(unittest.TestCase):
         err = RuntimeError('API error 400: {"type":"error","error":{"type":"invalid_request_error",'
                            '"message":"Your credit balance is too low to access the Anthropic API."}}')
         args = mock.Mock(source="usaid_scms", db=None, file=None, mapping=None, name=None, remap=False,
-                         model="m", max_steps=3)
+                         provider="anthropic", model="m", max_steps=3)
         with mock.patch.object(etl_cli, "ingest", side_effect=err), mock.patch.object(etl_cli, "Tracer"):
             with self.assertRaises(SystemExit) as e:
-                etl_cli.ingest_command(args, "m")
+                etl_cli.ingest_command(args)
         msg = str(e.exception.code)
         self.assertIn("Your credit balance is too low", msg)
         self.assertNotIn('{"type"', msg)

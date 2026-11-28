@@ -16,7 +16,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from lrisk.agent.llm import AnthropicHTTP
+from lrisk.agent.llm import PROVIDERS, llm_settings, make_llm
 from lrisk.agent.loop import Agent, Budget, Compactor
 from lrisk.agent.prompt import build_system_prompt
 from lrisk.agent.trace import Tracer
@@ -24,7 +24,6 @@ from lrisk.core.db import get_meta, require_schema
 from lrisk.core.tools import ToolContext, build_core_tools
 from lrisk.packs.base import load_pack
 
-DEFAULT_MODEL = os.environ.get("LRISK_MODEL", "claude-sonnet-5-5")
 
 
 def console_approver(tool: str, inp: dict):
@@ -37,7 +36,14 @@ def console_approver(tool: str, inp: dict):
     return False, ans or "rejected without reason"
 
 
+def add_model_args(sp):
+    sp.add_argument("--provider", choices=list(PROVIDERS), help="model vendor (default: LRISK_PROVIDER, else anthropic)")
+    sp.add_argument("--model", help="model name (default: LRISK_MODEL, else the vendor's default if it has one)")
+
+
 def main(argv=None):
+    from lrisk.config import load_dotenv
+    load_dotenv()   # settings and keys from ./.env, read as text; the environment wins
     p = argparse.ArgumentParser(prog="lrisk")
     sub = p.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("init")
@@ -47,13 +53,13 @@ def main(argv=None):
     a.add_argument("question")
     a.add_argument("--db", default="data/lrisk.db")
     a.add_argument("--project", default="PRJ-ALPHA")
-    a.add_argument("--model", default=DEFAULT_MODEL)
+    add_model_args(a)
     a.add_argument("--max-steps", type=int, default=15)
     a.add_argument("--max-tokens-total", type=int, default=400_000)
     a.add_argument("--compact-at", type=int, default=60_000, help="estimated context tokens before compaction")
     s = sub.add_parser("serve", help="local web UI: ask, watch the agent work, approve actions in the browser")
     s.add_argument("--db", default="data/lrisk.db")
-    s.add_argument("--model", default=DEFAULT_MODEL)
+    add_model_args(s)
     s.add_argument("--host", default="127.0.0.1", help="keep the default unless you know why (no login on this UI)")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--demo", action="store_true", help="scripted stand-in for the model: no API key needed")
@@ -66,7 +72,7 @@ def main(argv=None):
     g.add_argument("--mapping", help="use this mapping file (you will be asked to approve it)")
     g.add_argument("--name", help="name to save the approved mapping under (default: the source id)")
     g.add_argument("--remap", action="store_true", help="ignore the saved mapping; the agent drafts a new one")
-    g.add_argument("--model", default=DEFAULT_MODEL)
+    add_model_args(g)
     g.add_argument("--max-steps", type=int, default=14)
     r = sub.add_parser("refresh", help="re-fetch every market signal with an approved mapping (no model needed)")
     r.add_argument("--db", default="data/lrisk.db")
@@ -80,7 +86,7 @@ def main(argv=None):
         return serve(args)
     if args.cmd in ("sources", "ingest", "refresh", "backtest"):
         from lrisk import etl_cli
-        return getattr(etl_cli, f"{args.cmd}_command")(args, DEFAULT_MODEL)
+        return getattr(etl_cli, f"{args.cmd}_command")(args)
 
     if args.cmd == "init":
         from lrisk.data.generate_piping import generate
@@ -89,11 +95,15 @@ def main(argv=None):
         return
 
     require_schema(args.db)
+    try:
+        llm = make_llm(args.provider, args.model)
+    except RuntimeError as e:
+        raise SystemExit(str(e))
     pack = load_pack(get_meta(args.db, "pack", "piping"))
     ctx = ToolContext(args.db, pack)
     trace_path = Path("runs") / f"{datetime.now():%Y%m%d-%H%M%S}.jsonl"
     agent = Agent(
-        llm=AnthropicHTTP(args.model),
+        llm=llm,
         tools=build_core_tools(ctx),
         system=build_system_prompt(ctx, args.project),
         approver=console_approver,
@@ -121,14 +131,15 @@ def serve(args):
         from lrisk.web.demo import DemoLLM
         factory, label = DemoLLM, "demo"
     else:
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            print("Note: ANTHROPIC_API_KEY is not set, so runs will fail. Set it, or restart with --demo to try the UI.")
-        factory, label = (lambda: AnthropicHTTP(args.model)), args.model
+        st = llm_settings(args.provider, args.model)
+        if st.problem():
+            print(f"Note: {st.problem()}, so runs will fail. Fix that, or restart with --demo to try the UI.")
+        factory, label = (lambda: make_llm(args.provider, args.model)), st.label
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print(f"WARNING: listening on {args.host}. Anyone who can reach this port can run the agent and approve actions.")
     httpd = make_server(args.db, factory, label, host=args.host, port=args.port, demo=args.demo)
     url = f"http://{'localhost' if args.host in ('127.0.0.1', '::1') else args.host}:{httpd.server_address[1]}/"
-    print(f"Lead-time risk agent UI on {url} ({'demo mode' if args.demo else args.model}). Ctrl+C to stop.", flush=True)
+    print(f"Lead-time risk agent UI on {url} ({'demo mode' if args.demo else label}). Ctrl+C to stop.", flush=True)
     if not args.no_browser:
         import webbrowser
         webbrowser.open(url)

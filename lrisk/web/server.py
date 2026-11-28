@@ -167,7 +167,7 @@ class App:
         if project not in projects:
             raise ValueError(f"Unknown project '{project}'.")
         settings = {k: _setting(body, k) for k in LIMITS}
-        llm = self.llm_factory()  # raises RuntimeError when no API key is set
+        llm = self.llm_factory()  # raises RuntimeError when no API key or model is configured
 
         run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
         run = RunState(run_id, question, project, settings)
@@ -279,7 +279,7 @@ def make_handler(app: App, check_host: set[str] | None):
                 self._error(404, str(e))
             except TypeError as e:
                 self._error(415, str(e))
-            except (ValueError, RuntimeError) as e:  # RuntimeError: e.g. ANTHROPIC_API_KEY not set
+            except (ValueError, RuntimeError) as e:  # RuntimeError: e.g. no API key or model configured
                 self._error(400, str(e))
 
     return Handler
