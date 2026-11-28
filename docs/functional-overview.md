@@ -6,7 +6,7 @@
 
 The Lead-Time Risk Agent reviews a project's open material demands and tells you which items will probably arrive after they are needed, why, and what to do about it. It works like a junior materials analyst: it pulls the records, checks each supplier's delivery track record, looks for stock that could cover a gap, and drafts mitigations. A person approves or rejects every proposed action before it is recorded.
 
-It is built for procurement, expediting, materials management and project-controls teams. An AI model (Claude) decides what to look into and writes the report. Every date and number comes from fixed calculation rules, never from the AI's own arithmetic.
+It is built for procurement, expediting, materials management and project-controls teams. An AI model decides what to look into and writes the report. It uses Claude by default and can be switched to another vendor's model in the settings, though the instructions were tested with Claude. Every date and number comes from fixed calculation rules, never from the AI's own arithmetic.
 
 Today it runs on **sample piping data** (valves, pipe, fittings, flanges, gaskets, bolting) for a made-up project, PRJ-ALPHA. Other material domains, such as electrical, can be added later without changing how it works.
 

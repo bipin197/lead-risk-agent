@@ -39,12 +39,14 @@ def _api_message(e: Exception) -> str:
     """The API's own error message, without the raw JSON around it."""
     text = str(e)
     try:
-        return json.loads(text.split(": ", 1)[1])["error"]["message"]
+        body = json.loads(text.split(": ", 1)[1])
+        body = body[0] if isinstance(body, list) else body      # Gemini wraps errors in a list
+        return body["error"]["message"]
     except (IndexError, KeyError, TypeError, ValueError):
         return text
 
 
-def sources_command(args, model):
+def sources_command(args):
     try:
         approval = GitApproval(MAPPINGS_DIR)
     except ApprovalError:
@@ -54,16 +56,19 @@ def sources_command(args, model):
         print(f"{'':22} use: {s['use']}")
 
 
-def ingest_command(args, model):
-    llm_factory = None
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        from lrisk.agent.llm import AnthropicHTTP
-        llm_factory = lambda: AnthropicHTTP(args.model or model)
+def ingest_command(args):
+    from lrisk.agent.llm import llm_settings, make_llm
+    try:
+        st = llm_settings(args.provider, args.model)
+    except RuntimeError as e:
+        raise SystemExit(f"Stopped: {e}")
+    llm_factory = None if st.problem() else (lambda: make_llm(args.provider, args.model))
     trace = Path("runs") / f"ingest-{args.source}-{datetime.now():%Y%m%d-%H%M%S}.jsonl"
     try:
         res = ingest(args.source, db=args.db, file=args.file, mapping_path=args.mapping, name=args.name,
                      remap=args.remap, llm_factory=llm_factory, approver=console_approver,
-                     tracer=Tracer(trace), max_steps=args.max_steps, model_label=args.model or model)
+                     tracer=Tracer(trace), max_steps=args.max_steps, model_label=st.label,
+                     model_problem=st.problem())
     except (IngestStop, SourceError, LoadError, ApprovalError) as e:
         raise SystemExit(f"Stopped: {e}")
     except RuntimeError as e:   # the model API refused (billing, bad key, overload after retries)
@@ -85,7 +90,7 @@ def ingest_command(args, model):
           f"filtered out {l['filtered_out']}.")
 
 
-def refresh_command(args, model):
+def refresh_command(args):
     failed = 0
     try:
         approval = GitApproval(MAPPINGS_DIR)
@@ -104,7 +109,7 @@ def refresh_command(args, model):
         raise SystemExit(f"{failed} source(s) failed; the others were loaded.")
 
 
-def backtest_command(args, model):
+def backtest_command(args):
     from lrisk.core.backtest import backtest as run
     from lrisk.core.db import require_schema
     require_schema(args.db)

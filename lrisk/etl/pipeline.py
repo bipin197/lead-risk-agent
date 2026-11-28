@@ -59,7 +59,8 @@ def ingest(source_id: str, *, db: str | None = None, file: str | None = None, ma
            name: str | None = None, remap: bool = False, llm_factory: Callable | None = None,
            approver: Approver | None = None, approval: GitApproval | None = None, tracer: Tracer | None = None,
            raw_dir: str = "data/raw", mappings_dir: Path = MAPPINGS_DIR, pending_dir: Path = PENDING_DIR,
-           today: date | None = None, max_steps: int = 14, downloader=None, model_label: str = "") -> IngestResult:
+           today: date | None = None, max_steps: int = 14, downloader=None, model_label: str = "",
+           model_problem: str | None = None) -> IngestResult:
     src = get_source(source_id)
     db = db or src["default_db"]
     today = today or date.today()
@@ -120,8 +121,9 @@ def ingest(source_id: str, *, db: str | None = None, file: str | None = None, ma
         rejected_pr = None
 
     if llm_factory is None:
-        raise IngestStop(f"No approved mapping for '{name}' yet. Drafting one needs the import agent: "
-                         "set ANTHROPIC_API_KEY, or ask someone to add a mapping through a pull request.")
+        raise IngestStop(f"No approved mapping for '{name}' yet. Drafting one needs the import agent, but "
+                         f"{model_problem or 'no model is configured'}. Set the model up (see README, 'Choosing a "
+                         "model'), or ask someone to add a mapping through a pull request.")
     raw = _fetch(source_id, src, db, raw_dir, file, downloader)
     session = ImportSession(raw=raw, source=src, db=db, name=name, mappings_dir=Path(mappings_dir), today=today)
 
