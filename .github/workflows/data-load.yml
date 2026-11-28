@@ -1,0 +1,88 @@
+name: "Data: load an approved source"
+
+# Loads data with an approved mapping (python -m lrisk.cli ingest <source>). No AI model is used.
+# Runs by itself when a mapping is merged into main, or by hand for any approved source.
+on:
+  push:
+    branches: [main]
+    paths: ["lrisk/etl/mappings/**"]
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Source to load (it must have an approved mapping)"
+        required: true
+        type: choice
+        options: [usaid_scms, nyfed_gscpi, fred_ppi_valves, fred_ppi_fittings, fred_ppi_steel_pipe]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: data-store
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Work out which sources to load
+        id: which
+        env:
+          INPUT_SOURCE: ${{ inputs.source }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$INPUT_SOURCE" ]; then
+            sources="$INPUT_SOURCE"
+          else
+            # mappings added or changed by this push; only public sources from the approved list
+            changed=$(git diff --name-only --diff-filter=AM "$BEFORE" "$GITHUB_SHA" -- 'lrisk/etl/mappings/*.json' 2>/dev/null || true)
+            sources=""
+            for f in $changed; do
+              s=$(basename "$f" .json)
+              public=$(python -c "import json,sys; r=json.load(open('lrisk/etl/sources.json'))['sources']; print(r.get(sys.argv[1],{}).get('public',False))" "$s")
+              [ "$public" = "True" ] && sources="$sources $s"
+            done
+          fi
+          echo "sources=$(echo $sources)" >> "$GITHUB_OUTPUT"
+          echo "Sources to load: ${sources:-none}"
+
+      - name: Get the current database
+        if: steps.which.outputs.sources != ''
+        run: bash .github/scripts/datastore.sh pull
+
+      - name: Create the sample database if there is none yet
+        if: steps.which.outputs.sources != ''
+        run: '[ -f data/lrisk.db ] || python -m lrisk.cli init'
+
+      - name: Load
+        if: steps.which.outputs.sources != ''
+        run: |
+          echo "### Data load" >> "$GITHUB_STEP_SUMMARY"
+          for s in ${{ steps.which.outputs.sources }}; do
+            python -m lrisk.cli ingest "$s" 2>&1 | tee -a load.txt
+          done
+          { echo '```'; cat load.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the database
+        if: steps.which.outputs.sources != ''
+        run: bash .github/scripts/datastore.sh push
+
+      - name: Keep the raw downloads
+        if: always() && steps.which.outputs.sources != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-downloads
+          path: data/raw/
+          retention-days: 90
+          if-no-files-found: ignore

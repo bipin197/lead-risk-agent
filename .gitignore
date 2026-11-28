@@ -8,3 +8,4 @@ data/pending_mappings/
 build/
 *.egg-info/
 .vscode/
+data/backup-*/

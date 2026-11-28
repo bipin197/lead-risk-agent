@@ -1,0 +1,92 @@
+name: "Data: draft a mapping"
+
+# The import agent reads a public source, drafts how its columns map onto the data model, tests the
+# draft on every row, and opens a pull request. Nothing is loaded: merging that pull request is the
+# approval, and "Data: load an approved source" then runs by itself.
+#
+# Needs the same model settings as "Agent evaluation" (eval.yml): the AZURE_OPENAI_API_KEY secret
+# (or your vendor's key) and the LRISK_PROVIDER / LRISK_LLM_BASE_URL / LRISK_MODEL variables, plus
+# Settings -> Actions -> General -> "Allow GitHub Actions to create and approve pull requests".
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Public source to map"
+        required: true
+        type: choice
+        options: [usaid_scms, nyfed_gscpi, fred_ppi_valves, fred_ppi_fittings, fred_ppi_steel_pipe]
+      remap:
+        description: "Draft a replacement even though an approved mapping exists"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write             # to push the draft's branch
+  pull-requests: write        # to open the draft's pull request
+
+concurrency:
+  group: draft-${{ inputs.source }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: ${{ inputs.source }}
+      REMAP: ${{ inputs.remap }}
+      LRISK_PROVIDER: ${{ vars.LRISK_PROVIDER }}
+      LRISK_MODEL: ${{ vars.LRISK_MODEL }}
+      LRISK_LLM_BASE_URL: ${{ vars.LRISK_LLM_BASE_URL }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Check before spending model credit
+        run: |
+          if [ -f "lrisk/etl/mappings/$SOURCE.json" ] && [ "$REMAP" != "true" ]; then
+            echo "::error::$SOURCE already has an approved mapping. Use 'Data: load an approved source', or tick 'remap' to draft a replacement."
+            exit 1
+          fi
+          problem=$(python -c 'from lrisk.agent.llm import llm_settings
+          try:
+              print(llm_settings().problem() or "")
+          except RuntimeError as e:
+              print(e)')
+          if [ -n "$problem" ]; then
+            echo "::error::No model is configured ($problem). See the notes at the top of this workflow."
+            exit 1
+          fi
+
+      - name: Identify commits as the Actions bot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Get the current database
+        run: |
+          bash .github/scripts/datastore.sh pull
+          [ -f data/lrisk.db ] || python -m lrisk.cli init
+
+      - name: Draft the mapping and open a pull request
+        run: |
+          args=("$SOURCE"); [ "$REMAP" = "true" ] && args+=(--remap)
+          python -m lrisk.cli ingest "${args[@]}" 2>&1 | tee draft.txt
+          { echo "### Draft mapping for $SOURCE"; echo; cat draft.txt; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the agent's trace
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: draft-trace
+          path: runs/
+          retention-days: 30
+          if-no-files-found: ignore

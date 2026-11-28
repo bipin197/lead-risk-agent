@@ -96,6 +96,13 @@ class GitApproval:
             pass
         return record
 
+    def open_draft(self, name: str) -> str | None:
+        """URL of an open draft-mapping pull request for `name`, if any. Asking GitHub (not a local
+        note) means a fresh machine, such as a GitHub Actions runner, still sees a draft in review."""
+        prs = json.loads(self.gh("pr", "list", "--state", "open", "--limit", "100", "--json", "url,headRefName"))
+        prefix = f"mapping/{name}-"
+        return next((p["url"] for p in prs if p["headRefName"].startswith(prefix)), None)
+
     def pr_state(self, url: str) -> str:
         """OPEN | MERGED | CLOSED"""
         return json.loads(self.gh("pr", "view", url, "--json", "state"))["state"]

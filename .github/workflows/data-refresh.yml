@@ -1,0 +1,64 @@
+name: "Data: monthly refresh"
+
+# Re-fetches every market series that has an approved mapping (python -m lrisk.cli refresh).
+# No AI model and no approval needed. The database lives on the "data" release between runs.
+on:
+  schedule:
+    - cron: "17 6 5 * *"      # 06:17 UTC on the 5th of each month (most series publish by then)
+  workflow_dispatch:
+
+permissions:
+  contents: write             # to update the database files on the "data" release
+  pull-requests: read         # to record which pull request approved each mapping
+
+concurrency:
+  group: data-store           # one job at a time writes the database
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0      # approval = "identical to main"; full history names the approving commit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Get the current database
+        run: bash .github/scripts/datastore.sh pull
+
+      - name: Create the sample database if there is none yet
+        run: '[ -f data/lrisk.db ] || python -m lrisk.cli init'
+
+      - name: Refresh the market series
+        id: refresh
+        continue-on-error: true   # a source that fails must not stop the others being saved
+        run: python -m lrisk.cli refresh | tee refresh.txt
+
+      - name: Save the database
+        run: bash .github/scripts/datastore.sh push
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo "### Market data refresh"; echo; echo '```'; cat refresh.txt 2>/dev/null || echo "(no output)"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the raw downloads
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-downloads
+          path: data/raw/
+          retention-days: 90
+          if-no-files-found: ignore
+
+      - name: Fail if any source failed
+        if: steps.refresh.outcome == 'failure'
+        run: |
+          echo "::error::At least one source failed; the others were saved. See the summary."
+          exit 1

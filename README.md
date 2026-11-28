@@ -150,7 +150,7 @@ lrisk/
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
 docs/               # functional overview and data-source decisions, for non-technical readers
-tests/              # 84 offline tests using a scripted model, incl. the web server over HTTP and
+tests/              # 86 offline tests using a scripted model, incl. the web server over HTTP and
                     #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 
@@ -216,6 +216,27 @@ Two workflows run the checks automatically:
     variables `LRISK_PROVIDER`, `LRISK_LLM_BASE_URL` and `LRISK_MODEL`.
   - **Without a key:** the job is skipped with a notice.
   - **Forks:** pull requests from forks never receive the secret.
+
+### Data on GitHub (public sources)
+
+Three more workflows keep the public data current without a laptop. The databases live between
+runs as files on a GitHub release named `data`. That is fine for public data only, because the
+repository is public.
+
+| Workflow | When | What it does | Model? |
+|---|---|---|---|
+| **Data: monthly refresh** | 5th of each month, or by hand | `lrisk refresh`: market series with approved mappings | No |
+| **Data: draft a mapping** | By hand (Actions tab, pick a source) | The import agent drafts a mapping and opens a pull request; nothing loads | Yes |
+| **Data: load an approved source** | When a mapping is merged into main, or by hand | `lrisk ingest <source>` with the approved mapping | No |
+
+To see on your laptop what GitHub loaded, run `./run.sh --pull-data`. It backs up your local databases
+to `data/backup-<time>/`, downloads the release's copies, then starts the page as usual. The raw
+downloads of each run are kept as a workflow artifact for 90 days.
+
+The draft workflow needs the model settings (as for the evaluation) and **Settings → Actions → General
+→ "Allow GitHub Actions to create and approve pull requests"**. Pull requests opened by a workflow do
+not trigger other workflows, so the tests do not run on draft-mapping pull requests. They only add
+one mapping file, which you review.
 
 ## What to read, in order
 
