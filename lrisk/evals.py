@@ -192,3 +192,32 @@ def compare(paths: list[str]) -> str:
     lines.append(f"{'steps / run':18}" + "".join(f"{r['mean_steps']:16.1f}" for r in runs))
     lines.append(f"{'tokens in / run':18}" + "".join(f"{r['mean_input_tokens']:16,}" for r in runs))
     return "\n".join(lines)
+
+
+def markdown_summary(s: dict, min_score: float | None = None) -> str:
+    """The result as a Markdown comment for a pull request."""
+    passed = min_score is None or s["mean_score"] >= min_score
+    verdict = "" if min_score is None else (f" ✅ at or above {min_score:.2f}" if passed else f" ❌ below {min_score:.2f}")
+    lines = [f"### Agent evaluation: mean score **{s['mean_score']:.2f}**{verdict}", "",
+             f"{s['runs']} runs on `{s['model']}`, about {s['mean_steps']} steps and {s['mean_input_tokens']:,} "
+             "input tokens per run. Each run uses a fresh sample project; every proposal is approved.", "",
+             "| Check | Score | " + " | ".join(f"Run {i}" for i in range(1, len(s["results"]) + 1)) + " |",
+             "|---|---|" + "---|" * len(s["results"])]
+    for k in CHECKS:
+        per = [r["checks"].get(k, 0.0) for r in s["results"]]
+        lines.append(f"| {k.replace('_', ' ')} | {s['checks'][k]:.2f} | " + " | ".join(f"{v:.2f}" for v in per) + " |")
+    errors = [f"- Run {i}: `{r['error']}`" for i, r in enumerate(s["results"], 1) if "error" in r]
+    if errors:
+        lines += ["", "**Runs that failed:**", *errors]
+    misses = []
+    for i, r in enumerate(s["results"], 1):
+        for d, v in r.get("per_case", {}).items():
+            missing = [k for k in ("found", "right_reason", "investigated", "acceptable_action") if not v[k]]
+            if missing:
+                misses.append(f"- Run {i}, {d} ({v['case']}): missed {', '.join(m.replace('_', ' ') for m in missing)}")
+    if misses:
+        lines += ["", "<details><summary>What was missed</summary>", "", *misses[:30], "", "</details>"]
+    lines += ["", "_Six planted cases on the sample project, scored by keywords: this catches a lazy or inventive "
+              "model, not every mistake. Traces are attached to the workflow run._"]
+    return "\n".join(lines) + "\n"
+

@@ -1,0 +1,96 @@
+name: Agent evaluation
+
+# Runs the risk agent on the sample project a few times with a real model and scores it against
+# the planted cases (python -m lrisk.cli eval). It costs model credit, so it only runs when a pull
+# request changes something that affects the agent's behaviour, or when started by hand.
+#
+# Setup (Settings -> Secrets and variables -> Actions):
+#   secret   AZURE_OPENAI_API_KEY   (or ANTHROPIC_API_KEY / OPENAI_API_KEY for those vendors)
+#   variable LRISK_PROVIDER         e.g. azure
+#   variable LRISK_LLM_BASE_URL     your Azure endpoint (azure only)
+#   variable LRISK_MODEL            your deployment / model name
+#   variable LRISK_EVAL_MIN_SCORE   optional, default 0.9: below this the check fails
+#   variable LRISK_EVAL_RUNS        optional, default 3
+# Without a key the job is skipped with a notice. Pull requests from forks never get the secrets.
+on:
+  pull_request:
+    paths:
+      - "lrisk/agent/**"
+      - "lrisk/core/tools.py"
+      - "lrisk/packs/**"
+      - "lrisk/evals.py"
+      - "lrisk/data/generate_piping.py"
+      - "data/ground_truth.json"
+      - ".github/workflows/eval.yml"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "How many runs"
+        default: "3"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: eval-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LRISK_PROVIDER: ${{ vars.LRISK_PROVIDER }}
+      LRISK_MODEL: ${{ vars.LRISK_MODEL }}
+      LRISK_LLM_BASE_URL: ${{ vars.LRISK_LLM_BASE_URL }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      MIN_SCORE: ${{ vars.LRISK_EVAL_MIN_SCORE || '0.9' }}
+      RUNS: ${{ inputs.runs || vars.LRISK_EVAL_RUNS || '3' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Check a model is configured
+        id: cfg
+        run: |
+          problem=$(python -c 'from lrisk.agent.llm import llm_settings
+          try:
+              print(llm_settings().problem() or "")
+          except RuntimeError as e:
+              print(e)')
+          if [ -n "$problem" ]; then
+            echo "::notice title=Evaluation skipped::No model is configured ($problem). See the setup notes at the top of .github/workflows/eval.yml."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run the evaluation
+        if: steps.cfg.outputs.ready == 'true'
+        run: >
+          python -m lrisk.cli eval --runs "$RUNS" --label "gh-${{ github.run_id }}"
+          --markdown eval.md --fail-below "$MIN_SCORE"
+
+      - name: Add the result to the run summary
+        if: always() && hashFiles('eval.md') != ''
+        run: cat eval.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post the result on the pull request
+        if: always() && github.event_name == 'pull_request' && hashFiles('eval.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR" --body-file eval.md --edit-last || gh pr comment "$PR" --body-file eval.md
+
+      - name: Keep the traces
+        if: always() && steps.cfg.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-traces
+          path: runs/evals/
+          retention-days: 30
