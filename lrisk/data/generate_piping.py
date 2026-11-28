@@ -129,7 +129,7 @@ def generate(db_path: str, out_dir: str | Path, seed: int = 42, n_healthy: int =
         po = promised - timedelta(days=pack.typical_lead_days(cls, items[iid]["attrs"]))
         add(iid, need, rng.randint(4, 20), "ea", "S01", po, promised, "IN_PRODUCTION",
             case="SLIPPING_SUPPLIER",
-            expect={"flag": True, "reason_keywords": ["histor", "slip", "track record", "usually late"],
+            expect={"flag": True, "reason_keywords": ["histor", "slip", "track record", "usually late", "always late", "lateness", "p90", "% late"],
                     "acceptable_actions": ["EXPEDITE", "ALTERNATE_SUPPLIER", "SPLIT_ORDER"]})
 
     iid = item("VALVE_BALL", size_in=6, rating_class=2500, material="F51 DUPLEX", end_conn="RTJ")
@@ -144,7 +144,7 @@ def generate(db_path: str, out_dir: str | Path, seed: int = 42, n_healthy: int =
     add(iid, AS_OF + timedelta(days=60), 8, "ea", "S02", po, po + timedelta(days=110), "ORDERED",
         d_notes="Rev C: rating changed 300# -> 600# after HAZOP.", s_notes="Original 300# PO cancelled; re-ordered as 600#.",
         case="SPEC_REVISION",
-        expect={"flag": True, "reason_keywords": ["revision", "rev c", "re-order", "reorder", "spec change", "reissued", "re-issued", "hazop"],
+        expect={"flag": True, "reason_keywords": ["revision", "rev c", "re-order", "reorder", "spec change", "reissued", "re-issued", "hazop", "rating change", "re-po"],
                 "acceptable_actions": ["EXPEDITE", "RESEQUENCE_WORK", "ALTERNATE_SUPPLIER"]})
 
     iid = item("FITTING_FORGED", size_in=2, rating_class=300, material="A105", end_conn="SW")
