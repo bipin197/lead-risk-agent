@@ -303,6 +303,13 @@ def _out_of_credit(detail: str) -> bool:
     return any(m in d for m in ("insufficient_quota", "credit_balance", "no credits", "billing"))
 
 
+def _out_of_credit(detail: str) -> bool:
+    """Some vendors (OpenAI) report an empty account as 429, like a rate limit. Waiting cannot fix
+    that, so it is not retried."""
+    d = detail.lower()
+    return any(m in d for m in ("insufficient_quota", "credit_balance", "no credits", "billing"))
+
+
 def _retry_wait(attempt: int, retry_after: str | None = None) -> float:
     """Honour a numeric retry-after header; otherwise exponential backoff with jitter, capped at 60s.
     (retry-after may also be an HTTP date; we fall back to backoff rather than parse it.)"""
