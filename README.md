@@ -35,6 +35,43 @@ as the project is scanned, and every `[R7]` in the report opens the evidence beh
 window, float buffer and step limit are settings on the page. The server is standard library only,
 listens on 127.0.0.1, and has no login, so keep it local.
 
+### Real data: the import layer
+
+```bash
+python -m lrisk.cli sources                        # the approved sources (lrisk/etl/sources.json)
+python -m lrisk.cli refresh                        # fetch all market signals into data/lrisk.db (no model needed)
+python -m lrisk.cli ingest usaid_scms              # real PO history -> data/usaid.db (agent drafts the mapping)
+python -m lrisk.cli backtest --db data/usaid.db    # score the forecast rule on that history
+python -m lrisk.cli ingest local_csv --file export.csv --name erp_po_history   # your own export
+```
+
+Each import runs five steps:
+1. **Fetch** an approved source. Only URLs in `sources.json` can be fetched. The raw file is saved under
+   `data/raw/` together with its SHA-256.
+2. **Map**. The agent reads a column profile and some sample rows, and drafts a *mapping*: which columns
+   to use, date formats, placeholder values, filters and lookups. It dry-runs the mapping and fixes it.
+3. **Approve by pull request**. The agent opens a GitHub pull request containing the mapping, its
+   reasoning and the dry-run counts. The PR is built in a temporary worktree, so your checkout is left
+   alone. **Merging the PR is the approval**: a mapping counts as approved only when it is byte-identical
+   to the copy on `origin/main`. Nothing loads before that, and a locally edited mapping does not load.
+4. **Check and load**. After the merge, run `git pull`. The next `ingest` applies the mapping to every
+   row with plain code; the model never edits values. The load is one transaction, and every row records
+   the import it came from and its row number in the raw file. The imports table records the commit and
+   the PR that approved the mapping.
+5. **Re-run**. A source with an approved mapping imports without the model. If a column disappears, or
+   rejects rise above the approved level, the import stops; `--remap` drafts a replacement as a new PR.
+
+While a draft PR is open, `ingest` points to it rather than drafting another. Closing the PR without
+merging counts as a rejection, and the next run drafts again. Sources that are not public (`local_csv`)
+get counts and reasons in the PR, but no data rows. Use GitHub branch protection with required reviewers
+(and CODEOWNERS for `lrisk/etl/mappings/`) to decide who may approve. `--mapping FILE` remains for
+one-off loads approved at the terminal; those mappings are never saved as approved.
+
+The market signals are FRED producer prices for valves, fittings and steel pipe, and the NY Fed supply
+chain pressure index. The risk agent reads them with `get_market_signals`, as context only; they never
+change a forecast. [docs/data-sources.md](docs/data-sources.md) records which sources were approved and
+why, and what the first backtest on real history found.
+
 ## Layout
 
 ```
@@ -46,19 +83,34 @@ lrisk/
     prompt.py       # system prompt = generic rules + the pack's guidance text
     trace.py        # JSONL trace of every event
   core/             # knows nothing about piping
-    db.py           # data model: Item, Demand, Supply, Supplier, Action (+ supply_history, inventory)
+    db.py           # data model: Item, Demand, Supply, Supplier, Action (+ supply_history, inventory,
+                    #   external_signals, imports)
     tools.py        # generic tools: find_at_risk, get_demand_detail, get_supplier_history,
-                    #   compute_float, lookup_item_class, find_substitutes, propose_action (gated)
+                    #   compute_float, lookup_item_class, find_substitutes, get_market_signals,
+                    #   propose_action (gated)
+    backtest.py     # replay the forecast rule over real history, using only earlier orders
   packs/
     base.py         # DomainPack interface
-    piping/         # pack 1: taxonomy.json, guidance.md, pack.py (substitution + long-lead rules)
+    piping/         # pack 1: taxonomy.json, guidance.md, pack.py (substitution + long-lead rules),
+                    #   signals.json (which market series matter for which item class)
   data/generate_piping.py   # synthetic data with planted cases -> data/ground_truth.json
+  etl/              # the import layer
+    sources.json    # the approved source list: the only URLs that can be fetched
+    sources.py      # fetch + parse; raw files kept with their hash
+    profile.py      # column profile for the agent (formats, placeholders, top values)
+    mapping.py      # the mapping spec: fixed transforms, checks, dry run
+    load.py         # one-transaction load with lineage; re-import replaces
+    agent.py        # the import agent: same loop, different tools; propose_mapping opens a PR
+    approval.py     # approved = merged into origin/main; opens PRs from a temporary worktree
+    pipeline.py     # ingest(): approved mapping -> load; otherwise the agent drafts -> PR
+    mappings/       # mappings; only the copies merged into main count as approved
   web/
     server.py       # local HTTP server: runs in threads, approval gate waits on the browser
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
 docs/               # functional overview for non-technical readers
-tests/              # 30 offline tests using a scripted model, incl. the web server over HTTP
+tests/              # 56 offline tests using a scripted model, incl. the web server over HTTP and
+                    #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 
 I added two supporting tables to the five core entities: `supply_history` (needed to forecast

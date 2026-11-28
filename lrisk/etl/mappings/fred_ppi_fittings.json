@@ -1,0 +1,36 @@
+{
+  "source_id": "fred_ppi_fittings",
+  "proposed_by": "hand-written with the import layer",
+  "proposed_at": "2026-11-28T00:00:00+00:00",
+  "rationale": "Fixed public series: one value per month. Shipped with the code; changes go through review.",
+  "mapping_sha": "9223f56e01c242fb",
+  "mapping": {
+    "target": "external_signals",
+    "null_values": [
+      ".",
+      "#N/A"
+    ],
+    "fields": {
+      "series_id": {
+        "op": "const",
+        "value": "PCU3329193329194"
+      },
+      "_d": {
+        "op": "date",
+        "column": "observation_date",
+        "formats": [
+          "%Y-%m-%d"
+        ]
+      },
+      "period": {
+        "op": "month",
+        "field": "_d"
+      },
+      "value": {
+        "op": "number",
+        "column": "PCU3329193329194"
+      }
+    },
+    "max_reject_share": 0.05
+  }
+}

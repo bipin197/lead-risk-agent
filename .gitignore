@@ -3,3 +3,5 @@ __pycache__/
 runs/
 data/*.db
 .env
+data/raw/
+data/pending_mappings/

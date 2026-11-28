@@ -1,0 +1,17 @@
+{
+  "target": "supply_history",
+  "null_values": ["N/A - From RDC", "Date Not Captured", "Pre-PQ Process"],
+  "filters": [{"column": "Fulfill Via", "op": "equals", "value": "Direct Drop"}],
+  "fields": {
+    "supplier_id": {"op": "id", "column": "Vendor", "prefix": "USAID-"},
+    "supplier_name": {"op": "column", "column": "Vendor"},
+    "item_class": {"op": "lookup", "column": "Product Group",
+                   "map": {"ARV": "ARV", "HRDT": "HRDT", "ANTM": "ANTM", "ACT": "ACT", "MRDT": "MRDT"}},
+    "_po": {"op": "date", "column": "PO Sent to Vendor Date", "formats": ["%m/%d/%Y"]},
+    "_scheduled": {"op": "date", "column": "Scheduled Delivery Date", "formats": ["%d-%b-%y"]},
+    "_delivered": {"op": "date", "column": "Delivered to Client Date", "formats": ["%d-%b-%y"]},
+    "po_date": {"op": "ref", "field": "_po"},
+    "promised_lead_days": {"op": "days_between", "start": "_po", "end": "_scheduled"},
+    "actual_lead_days": {"op": "days_between", "start": "_po", "end": "_delivered"}
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "source_id": "fred_ppi_valves",
+  "proposed_by": "hand-written with the import layer",
+  "proposed_at": "2026-11-28T00:00:00+00:00",
+  "rationale": "Fixed public series: one value per month. Shipped with the code; changes go through review.",
+  "mapping_sha": "ec08c3707c8df00d",
+  "mapping": {
+    "target": "external_signals",
+    "null_values": [
+      ".",
+      "#N/A"
+    ],
+    "fields": {
+      "series_id": {
+        "op": "const",
+        "value": "PCU332919332919"
+      },
+      "_d": {
+        "op": "date",
+        "column": "observation_date",
+        "formats": [
+          "%Y-%m-%d"
+        ]
+      },
+      "period": {
+        "op": "month",
+        "field": "_d"
+      },
+      "value": {
+        "op": "number",
+        "column": "PCU332919332919"
+      }
+    },
+    "max_reject_share": 0.05
+  }
+}

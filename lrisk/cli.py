@@ -4,6 +4,10 @@
   python -m lrisk.cli ask "Which valves are at risk on PRJ-ALPHA?"
   python -m lrisk.cli ask "..." --max-steps 6   # watch the budget ending kick in
   python -m lrisk.cli serve                     # web UI on http://localhost:8765 (add --demo: no API key)
+  python -m lrisk.cli sources                   # the approved data sources
+  python -m lrisk.cli ingest nyfed_gscpi        # fetch + check + load one source
+  python -m lrisk.cli refresh                   # re-fetch every market signal (safe to schedule)
+  python -m lrisk.cli backtest --db data/usaid.db   # how well the forecast rule did on real history
 """
 import argparse
 import json
@@ -54,10 +58,29 @@ def main(argv=None):
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--demo", action="store_true", help="scripted stand-in for the model: no API key needed")
     s.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
+    sub.add_parser("sources", help="list the approved data sources")
+    g = sub.add_parser("ingest", help="fetch a source, map it, check it and load it")
+    g.add_argument("source", help="an id from `sources`")
+    g.add_argument("--db", help="target database (default: the source's own default)")
+    g.add_argument("--file", help="read this local file instead of downloading (required for local_csv)")
+    g.add_argument("--mapping", help="use this mapping file (you will be asked to approve it)")
+    g.add_argument("--name", help="name to save the approved mapping under (default: the source id)")
+    g.add_argument("--remap", action="store_true", help="ignore the saved mapping; the agent drafts a new one")
+    g.add_argument("--model", default=DEFAULT_MODEL)
+    g.add_argument("--max-steps", type=int, default=14)
+    r = sub.add_parser("refresh", help="re-fetch every market signal with an approved mapping (no model needed)")
+    r.add_argument("--db", default="data/lrisk.db")
+    b = sub.add_parser("backtest", help="replay the forecast rule over real history and score it")
+    b.add_argument("--db", default="data/usaid.db")
+    b.add_argument("--rule", choices=["lead", "slippage", "both"], default="both")
+    b.add_argument("--json", action="store_true", help="print the full result as JSON")
     args = p.parse_args(argv)
 
     if args.cmd == "serve":
         return serve(args)
+    if args.cmd in ("sources", "ingest", "refresh", "backtest"):
+        from lrisk import etl_cli
+        return getattr(etl_cli, f"{args.cmd}_command")(args, DEFAULT_MODEL)
 
     if args.cmd == "init":
         from lrisk.data.generate_piping import generate

@@ -198,7 +198,7 @@ def generate(db_path: str, out_dir: str | Path, seed: int = 42, n_healthy: int =
     with connect(db_path) as c:
         c.execute("INSERT INTO meta VALUES ('as_of', ?)", (iso(AS_OF),))
         c.execute("INSERT INTO meta VALUES ('pack', 'piping')")
-        c.executemany("INSERT INTO suppliers VALUES (?,?,?)", SUPPLIERS)
+        c.executemany("INSERT INTO suppliers(supplier_id, name, country) VALUES (?,?,?)", SUPPLIERS)
         c.executemany("INSERT INTO items VALUES (?,?,?,?,?)",
                       [(i["item_id"], "piping", i["item_class"], i["description"], json.dumps(i["attrs"])) for i in items.values()])
         for d in demands:

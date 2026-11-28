@@ -1,6 +1,6 @@
 # Lead-Time Risk Agent: Functional Overview
 
-*For procurement, materials and project-controls readers. Last updated 27 Nov 2026.*
+*For procurement, materials and project-controls readers. Last updated 28 Nov 2026.*
 
 ## What it is
 
@@ -24,7 +24,7 @@ The tool also has to avoid false alarms: an item with little float but a reliabl
 
 ## What information it uses
 
-The tool reads seven kinds of record. In a live setting these would come from your ERP, procurement and inventory systems; today they come from the sample data.
+The tool reads eight kinds of record. In a live setting these would come from your ERP, procurement and inventory systems; today they come from the sample data.
 
 | Record | What it holds | Why the tool needs it |
 | --- | --- | --- |
@@ -35,6 +35,9 @@ The tool reads seven kinds of record. In a live setting these would come from yo
 | Stock on hand | Item, warehouse, quantity available | Possible substitutes when a supply is late. |
 | Item catalogue | Item type, size, pressure rating, material, end connection | What each item is, for lead times and substitution checks. |
 | Actions | Mitigations people have approved | A record of what was decided. |
+| Market signals | Monthly public data: global supply-chain pressure (NY Fed) and producer prices for valves, fittings and steel pipe (US government data via FRED) | Context on how tight the market is. It never changes a forecast. |
+
+Data comes in through an import step. Only sources on an approved list can be fetched, an AI drafts how each new source's columns fit these records, a reviewer approves that draft in a GitHub pull request before anything is loaded, and every loaded row can be traced back to the file it came from. [Data sources](data-sources.md) lists what was approved and why.
 
 It also uses **domain rules** for piping: typical lead time per item type, extra time for high-rating and duplex items, and which materials may replace which.
 
@@ -137,7 +140,8 @@ Finding these items is the easy part, because the rules do it. The real test is 
 
 This is a working prototype on sample data, not a production tool. Know these limits before relying on its output:
 
-- **Sample data only.** It is not connected to an ERP, procurement or inventory system. Lead times, suppliers and material upgrade rules are illustrative.
+- **Sample project data.** It is not yet connected to an ERP. Public market data and a real public delivery history can be imported, but project demands, POs and stock are still sample data, and lead times, suppliers and material upgrade rules are illustrative.
+- **The forecast rule needs revisiting.** Tested on 4,587 real purchase orders, the current rule flagged most orders and was usually wrong; a rule based on each supplier's past lateness did much better. Changing it is a pending decision. See [Data sources](data-sources.md).
 - **Piping only.** Other material domains need their own catalogue, rules and guidance.
 - **A simple forecast.** It uses the supplier's past lead times only. It ignores shipping status (a shipped item is still judged on history), seasonality, supplier capacity and logistics.
 - **Substitutes are not reserved.** It does not check that the stock quantity covers the full need, or that the stock is not already promised to another demand.

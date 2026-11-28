@@ -1,0 +1,35 @@
+{
+  "source_id": "nyfed_gscpi",
+  "proposed_by": "hand-written with the import layer",
+  "proposed_at": "2026-11-28T00:00:00+00:00",
+  "rationale": "Fixed public series: one value per month. Shipped with the code; changes go through review.",
+  "mapping_sha": "f74f56073bf04b61",
+  "mapping": {
+    "target": "external_signals",
+    "null_values": [
+      "#N/A"
+    ],
+    "fields": {
+      "series_id": {
+        "op": "const",
+        "value": "GSCPI"
+      },
+      "_d": {
+        "op": "date",
+        "column": "Date",
+        "formats": [
+          "%d-%b-%Y"
+        ]
+      },
+      "period": {
+        "op": "month",
+        "field": "_d"
+      },
+      "value": {
+        "op": "number",
+        "column": "GSCPI"
+      }
+    },
+    "max_reject_share": 0.05
+  }
+}
