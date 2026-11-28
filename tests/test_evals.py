@@ -88,3 +88,16 @@ class Rescore(unittest.TestCase):
                 again = rescore(s["file"])
                 self.assertEqual(again["checks"], s["checks"])
                 self.assertEqual(again["mean_score"], s["mean_score"])
+
+
+class Markdown(unittest.TestCase):
+    def test_pass_fail_verdict_and_misses(self):
+        from lrisk.evals import markdown_summary
+        with tempfile.TemporaryDirectory() as d:
+            llm = ScriptedLLM(lazy())
+            s = run_eval(lambda: llm, 1, trace_dir=d, label="pr", model_label="azure:gpt-4.1", progress=lambda m: None)
+        md = markdown_summary(s, 0.9)
+        self.assertIn("❌ below 0.90", md)
+        self.assertIn("| investigated | 0.00 | 0.00 |", md)
+        self.assertIn("D-0112 (SPEC_REVISION): missed right reason, investigated, acceptable action", md)
+        self.assertIn("✅", markdown_summary({**s, "mean_score": 0.95}, 0.9))

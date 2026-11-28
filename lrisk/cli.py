@@ -86,6 +86,8 @@ def main(argv=None):
     e.add_argument("--max-steps", type=int, default=15)
     e.add_argument("--compare", nargs="+", metavar="RESULTS_JSON", help="compare earlier results instead of running")
     e.add_argument("--rescore", metavar="RESULTS_JSON", help="score earlier runs again from their traces (no model calls)")
+    e.add_argument("--fail-below", type=float, metavar="SCORE", help="exit with an error if the mean score is below this")
+    e.add_argument("--markdown", metavar="FILE", help="also write the result as Markdown (e.g. for a PR comment)")
     add_model_args(e)
     args = p.parse_args(argv)
 
@@ -106,6 +108,11 @@ def main(argv=None):
         s = run_eval(lambda: make_llm(args.provider, args.model), args.runs, max_steps=args.max_steps,
                      label=args.label, model_label=label)
         print(format_summary(s))
+        if args.markdown:
+            from lrisk.evals import markdown_summary
+            Path(args.markdown).write_text(markdown_summary(s, args.fail_below))
+        if args.fail_below is not None and s["mean_score"] < args.fail_below:
+            raise SystemExit(f"Mean score {s['mean_score']:.2f} is below the required {args.fail_below:.2f}.")
         return
 
     if args.cmd == "serve":

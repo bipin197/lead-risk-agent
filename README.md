@@ -202,6 +202,21 @@ item, then report) scored **1.00** on all three runs, at about 8 steps and 40k i
 This is a small eval: six planted cases on one project, scored by keywords. It catches a lazy or
 inventive model, but it cannot prove the agent right on real data.
 
+### On GitHub
+
+Two workflows run the checks automatically:
+
+- **Tests** (`.github/workflows/tests.yml`): the offline suite, on every pull request and every push
+  to main, on Python 3.10 and 3.14. It needs no key.
+- **Agent evaluation** (`.github/workflows/eval.yml`): `lrisk eval` with a real model. It runs on
+  pull requests that change the agent, its tools, the domain pack or the scoring, and can also be
+  started by hand from the Actions tab. It posts the score table on the pull request and fails below
+  `LRISK_EVAL_MIN_SCORE` (default 0.9). Traces are kept as a workflow artifact for 30 days.
+  - **Setup:** repository secret `AZURE_OPENAI_API_KEY` (or the key for your vendor), plus the
+    variables `LRISK_PROVIDER`, `LRISK_LLM_BASE_URL` and `LRISK_MODEL`.
+  - **Without a key:** the job is skipped with a notice.
+  - **Forks:** pull requests from forks never receive the secret.
+
 ## What to read, in order
 
 1. `loop.py` `Agent.run`: the whole agent is this while-loop. Note what gets appended to
