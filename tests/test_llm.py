@@ -17,8 +17,9 @@ from lrisk.core.tools import ToolContext, build_core_tools
 from lrisk.data.generate_piping import generate
 from lrisk.packs.base import load_pack
 
-CLEAN_ENV = {k: "" for k in ("LRISK_PROVIDER", "LRISK_MODEL", "LRISK_LLM_BASE_URL", "OPENAI_API_KEY",
-                             "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "LRISK_LLM_API_KEY")}
+CLEAN_ENV = {k: "" for k in ("LRISK_PROVIDER", "LRISK_MODEL", "LRISK_LLM_BASE_URL", "LRISK_LLM_API_VERSION",
+                             "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "LRISK_LLM_API_KEY",
+                             "AZURE_OPENAI_API_KEY")}
 
 
 def env(**kw):
@@ -184,6 +185,70 @@ class NoPointlessRetries(unittest.TestCase):
             with mock.patch.object(urllib.request, "urlopen", answer('{"error": {"type": "rate_limit_exceeded"}}')):
                 self.assertEqual(client.create(system="s", tools=[], messages=msgs).stop_reason, "end_turn")
             self.assertEqual(len(calls), 2)                                    # a real rate limit is retried
+
+
+class Azure(unittest.TestCase):
+    def test_portal_urls_are_normalised(self):
+        from lrisk.agent.llm import normalise_azure_url
+        self.assertEqual(normalise_azure_url("https://acme.openai.azure.com/"),
+                         ("https://acme.openai.azure.com/openai/v1", None, None))
+        self.assertEqual(normalise_azure_url("https://acme.services.ai.azure.com/openai/v1/"),
+                         ("https://acme.services.ai.azure.com/openai/v1", None, None))
+        self.assertEqual(normalise_azure_url(
+            "https://acme.openai.azure.com/openai/deployments/gpt-risk/chat/completions?api-version=2025-01-01-preview"),
+            ("https://acme.openai.azure.com/openai/deployments/gpt-risk", "2025-01-01-preview", "gpt-risk"))
+
+    def test_settings_and_request_shape(self):
+        with env(LRISK_PROVIDER="azure", AZURE_OPENAI_API_KEY="az-key"):
+            self.assertIn("Azure endpoint", llm_settings().problem())
+        with env(LRISK_PROVIDER="azure", AZURE_OPENAI_API_KEY="az-key",
+                 LRISK_LLM_BASE_URL="https://acme.openai.azure.com/openai/deployments/gpt-risk/chat/completions?api-version=2025-01-01-preview"):
+            st = llm_settings()
+            self.assertEqual((st.model, st.api_version, st.problem()), ("gpt-risk", "2025-01-01-preview", None))
+            client = make_llm()
+        server = FakeChatServer([reply("ok", finish="stop")])
+        with mock.patch.object(urllib.request, "urlopen", server):
+            client.create(system="s", tools=[], messages=[{"role": "user", "content": "hi"}])
+        req = server.requests[0]
+        self.assertEqual(req["url"], "https://acme.openai.azure.com/openai/deployments/gpt-risk/chat/completions"
+                                     "?api-version=2025-01-01-preview")
+        self.assertEqual(req["headers"].get("Api-key"), "az-key")             # urllib capitalises header names
+        self.assertNotIn("Authorization", req["headers"])
+        self.assertEqual((req["body"]["model"], req["body"]["max_completion_tokens"]), ("gpt-risk", 4096))
+
+    def test_token_limit_parameter_switches_once_when_rejected(self):
+        import urllib.error
+        seen = []
+
+        def fake(req, timeout):
+            body = json.loads(req.data)
+            seen.append(sorted(k for k in body if "tokens" in k))
+            if "max_completion_tokens" in body:
+                raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(
+                    b'{"error": {"message": "Unknown parameter: max_completion_tokens"}}'))
+            return io.BytesIO(json.dumps(reply("ok", finish="stop")).encode())
+        client = OpenAICompatHTTP("llama-deploy", "https://acme.services.ai.azure.com/openai/v1", "k",
+                                  provider="azure", auth="api-key", token_param="max_completion_tokens")
+        with mock.patch.object(urllib.request, "urlopen", fake):
+            for _ in range(2):
+                self.assertEqual(client.create(system="s", tools=[], messages=[{"role": "user", "content": "hi"}]).stop_reason,
+                                 "end_turn")
+        self.assertEqual(seen, [["max_completion_tokens"], ["max_tokens"], ["max_tokens"]])   # remembered after one switch
+
+    def test_other_400s_are_not_retried(self):
+        import urllib.error
+        calls = []
+
+        def fake(req, timeout):
+            calls.append(1)
+            raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(
+                b'{"error": {"message": "The API deployment for this resource does not exist."}}'))
+        client = OpenAICompatHTTP("nope", "https://acme.openai.azure.com/openai/v1", "k", auth="api-key")
+        with mock.patch.object(urllib.request, "urlopen", fake):
+            with self.assertRaises(RuntimeError) as e:
+                client.create(system="s", tools=[], messages=[{"role": "user", "content": "hi"}])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("deployment", str(e.exception))
 
 
 class Settings(unittest.TestCase):

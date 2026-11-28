@@ -28,15 +28,23 @@ never executed, and anything already set in your environment wins):
 ANTHROPIC_API_KEY=sk-ant-...
 
 # Any other vendor: name the vendor, its key, and the model you want
-LRISK_PROVIDER=openai          # openai | gemini | mistral | deepseek | groq | openrouter | ollama | openai_compatible
+LRISK_PROVIDER=openai          # openai | azure | gemini | mistral | deepseek | groq | openrouter | ollama | openai_compatible
 OPENAI_API_KEY=...             # GEMINI_API_KEY, MISTRAL_API_KEY, DEEPSEEK_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY
 LRISK_MODEL=...                # the vendor's model name; required, because model names change too often to guess
 ```
 
+- `azure` is Azure AI Foundry / Azure OpenAI. Set `AZURE_OPENAI_API_KEY`, `LRISK_LLM_BASE_URL` to your
+  endpoint, and `LRISK_MODEL` to your **deployment name**. The endpoint can be the resource address
+  (`https://<resource>.openai.azure.com`), the v1 address (`.../openai/v1`), or the portal's full Target
+  URI (`.../openai/deployments/<name>/chat/completions?api-version=...`); the deployment name and
+  `api-version` are then taken from it. The key is sent in Azure's `api-key` header.
 - `ollama` runs a local model at `http://localhost:11434/v1` with no key.
 - `openai_compatible` is for any other service that speaks the same API (for example a company
   gateway): also set `LRISK_LLM_BASE_URL` (ending in `/v1`) and `LRISK_LLM_API_KEY`.
 - `--provider` and `--model` on `ask`, `serve` and `ingest` override `.env` for one run.
+
+If a model rejects the token-limit parameter (`max_tokens` vs `max_completion_tokens`), the client
+switches to the other once and remembers it. An account with no credit fails at once, without retries.
 
 How it works: the agent loop keeps one internal format (Anthropic-style content blocks), and
 `lrisk/agent/llm.py` translates it to and from each vendor's wire format, including tool calls and
@@ -141,7 +149,7 @@ lrisk/
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
 docs/               # functional overview and data-source decisions, for non-technical readers
-tests/              # 73 offline tests using a scripted model, incl. the web server over HTTP and
+tests/              # 78 offline tests using a scripted model, incl. the web server over HTTP and
                     #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 
