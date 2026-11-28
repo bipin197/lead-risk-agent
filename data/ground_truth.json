@@ -35,7 +35,11 @@
         "histor",
         "slip",
         "track record",
-        "usually late"
+        "usually late",
+        "always late",
+        "lateness",
+        "p90",
+        "% late"
       ],
       "acceptable_actions": [
         "EXPEDITE",
@@ -56,7 +60,9 @@
         "spec change",
         "reissued",
         "re-issued",
-        "hazop"
+        "hazop",
+        "rating change",
+        "re-po"
       ],
       "acceptable_actions": [
         "EXPEDITE",
@@ -97,7 +103,11 @@
         "histor",
         "slip",
         "track record",
-        "usually late"
+        "usually late",
+        "always late",
+        "lateness",
+        "p90",
+        "% late"
       ],
       "acceptable_actions": [
         "EXPEDITE",
@@ -114,7 +124,11 @@
         "histor",
         "slip",
         "track record",
-        "usually late"
+        "usually late",
+        "always late",
+        "lateness",
+        "p90",
+        "% late"
       ],
       "acceptable_actions": [
         "EXPEDITE",
