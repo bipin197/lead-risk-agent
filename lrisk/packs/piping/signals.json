@@ -1,0 +1,19 @@
+{
+  "note": "Which market series are context for which item classes. Signals are advisory: forecasts and risk flags do not use them.",
+  "series": {
+    "GSCPI": {"label": "NY Fed Global Supply Chain Pressure Index", "unit": "standard deviations from average (0 = normal)", "source_id": "nyfed_gscpi", "change": "absolute"},
+    "PCU332919332919": {"label": "US producer prices: valves and pipe fittings manufacturing", "unit": "index", "source_id": "fred_ppi_valves", "change": "percent"},
+    "PCU3329193329194": {"label": "US producer prices: metal fittings, flanges and unions", "unit": "index", "source_id": "fred_ppi_fittings", "change": "percent"},
+    "PCU331210331210": {"label": "US producer prices: steel pipe and tube", "unit": "index", "source_id": "fred_ppi_steel_pipe", "change": "percent"}
+  },
+  "classes": {
+    "VALVE_GATE": ["GSCPI", "PCU332919332919"],
+    "VALVE_BALL": ["GSCPI", "PCU332919332919"],
+    "VALVE_CHECK": ["GSCPI", "PCU332919332919"],
+    "FITTING_FORGED": ["GSCPI", "PCU3329193329194"],
+    "FLANGE": ["GSCPI", "PCU3329193329194"],
+    "PIPE_SMLS": ["GSCPI", "PCU331210331210"],
+    "GASKET": ["GSCPI"],
+    "BOLTING": ["GSCPI"]
+  }
+}

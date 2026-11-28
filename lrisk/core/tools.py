@@ -310,6 +310,37 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
                             "qty_available": s["qty_available"], "note": note})
         return {"item_id": inp["item_id"], "candidates": out, "count": len(out)}
 
+    def get_market_signals(inp: dict) -> dict:
+        cls = inp.get("item_class")
+        if cls and not pack.class_info(cls):
+            raise ToolError(f"Unknown class. Valid classes: {', '.join(pack.taxonomy())}")
+        wanted = pack.signals_for(cls)
+        if not wanted:
+            raise ToolError(f"No market series are configured for {cls or 'this pack'}.")
+        out, missing = [], []
+        with connect(ctx.db_path) as c:
+            for sid, info in wanted.items():
+                rows = c.execute("SELECT period, value FROM external_signals WHERE series_id=? AND period<=? "
+                                 "ORDER BY period DESC LIMIT 13", (sid, ctx.as_of.isoformat())).fetchall()
+                if not rows:
+                    missing.append(f"{sid} (load it with: python -m lrisk.cli ingest {info['source_id']})")
+                    continue
+                latest = rows[0]
+                entry = {"series_id": sid, "label": info["label"], "unit": info["unit"],
+                         "latest_period": latest["period"], "latest_value": round(latest["value"], 3),
+                         "months_old": (ctx.as_of.year - int(latest["period"][:4])) * 12
+                                       + ctx.as_of.month - int(latest["period"][5:7])}
+                for label, k in (("change_3m", 3), ("change_12m", 12)):
+                    if len(rows) > k:
+                        old = rows[k]["value"]
+                        entry[label] = (f"{(latest['value'] / old - 1) * 100:+.1f}%" if info["change"] == "percent" and old
+                                        else f"{latest['value'] - old:+.2f}")
+                out.append(entry)
+        if not out:
+            raise ToolError("No market data loaded yet. " + "; ".join(missing))
+        return {"item_class": cls, "series": out, "not_loaded": missing,
+                "note": "Context only: forecasts and risk flags do not use these signals."}
+
     def validate_action(inp: dict) -> None:
         if inp["action_type"] not in pack.action_types:
             raise ToolError(f"action_type must be one of {pack.action_types}")
@@ -357,6 +388,11 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
              "Stock on hand that could cover this item: exact matches or substitutes allowed by the domain rules, with notes "
              "(some substitutes need engineering approval).",
              S({"item_id": {"type": "string"}}, ["item_id"]), find_substitutes),
+        Tool("get_market_signals",
+             "Market context for an item class from public data: supply-chain pressure and producer-price trends "
+             "(latest value, 3- and 12-month change). Advisory only: it never changes forecasts or risk flags.",
+             S({"item_class": {"type": "string", "description": "Optional; omit for all series."}}, []),
+             get_market_signals),
         Tool("propose_action",
              "Record a mitigation for a demand. A HUMAN MUST APPROVE this before it is saved; they may reject it. "
              f"action_type is one of: {', '.join(pack.action_types)}.",

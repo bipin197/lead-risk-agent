@@ -1,0 +1,73 @@
+{
+  "note": "The approved source list. Only these URLs can be fetched; adding a source is a reviewed change to this file. 'public' sources may show example rows in review pull requests. Decision recorded 2026-11-28.",
+  "sources": {
+    "usaid_scms": {
+      "title": "USAID SCMS delivery history, 2006-2015 (Kaggle copy)",
+      "kind": "history",
+      "url": "https://www.kaggle.com/api/v1/datasets/download/apoorvwatsky/supply-chain-shipment-pricing-data",
+      "format": "zip_csv",
+      "member": "SCMS_Delivery_History_Dataset_20150929.csv",
+      "encoding": "latin-1",
+      "default_db": "data/usaid.db",
+      "licence": "Public USAID data; related USAID datasets are CC BY-ND 4.0. The original USAID host went offline in 2025; this is a community copy.",
+      "use": "Internal testing of the lead-time forecast only. Health commodities, not piping. Do not redistribute modified versions.",
+      "creates_db": true,
+      "user_agent": "lrisk-etl/0.1",
+      "public": true
+    },
+    "nyfed_gscpi": {
+      "title": "NY Fed Global Supply Chain Pressure Index (monthly, latest vintage)",
+      "kind": "signal",
+      "url": "https://www.newyorkfed.org/medialibrary/research/interactives/data/gscpi/gscpi_interactive_data.csv",
+      "format": "gscpi_vintages",
+      "default_db": "data/lrisk.db",
+      "licence": "Published by the Federal Reserve Bank of New York; cite the source.",
+      "use": "Market context for the risk agent. Not used in forecasts.",
+      "public": true
+    },
+    "fred_ppi_valves": {
+      "title": "FRED PPI: Other Metal Valve and Pipe Fitting Manufacturing (PCU332919332919)",
+      "kind": "signal",
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCU332919332919",
+      "format": "csv",
+      "encoding": "utf-8",
+      "default_db": "data/lrisk.db",
+      "licence": "US BLS data via FRED (public domain); cite the source.",
+      "use": "Market context for the risk agent. Not used in forecasts.",
+      "public": true
+    },
+    "fred_ppi_fittings": {
+      "title": "FRED PPI: Metal Fittings, Flanges and Unions for Piping (PCU3329193329194)",
+      "kind": "signal",
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCU3329193329194",
+      "format": "csv",
+      "encoding": "utf-8",
+      "default_db": "data/lrisk.db",
+      "licence": "US BLS data via FRED (public domain); cite the source.",
+      "use": "Market context for the risk agent. Not used in forecasts.",
+      "public": true
+    },
+    "fred_ppi_steel_pipe": {
+      "title": "FRED PPI: Iron and Steel Pipe and Tube from Purchased Steel (PCU331210331210)",
+      "kind": "signal",
+      "url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=PCU331210331210",
+      "format": "csv",
+      "encoding": "utf-8",
+      "default_db": "data/lrisk.db",
+      "licence": "US BLS data via FRED (public domain); cite the source.",
+      "use": "Market context for the risk agent. Not used in forecasts.",
+      "public": true
+    },
+    "local_csv": {
+      "title": "A CSV file on this computer (e.g. an ERP export)",
+      "kind": "history",
+      "url": null,
+      "format": "csv",
+      "encoding": "utf-8-sig",
+      "default_db": "data/lrisk.db",
+      "licence": "Your own data.",
+      "use": "Pass the file with --file. Nothing is fetched from the internet.",
+      "public": false
+    }
+  }
+}
