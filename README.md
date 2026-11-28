@@ -145,12 +145,13 @@ lrisk/
     mappings/       # mappings; only the copies merged into main count as approved
   config.py         # reads known settings and keys from .env as plain text
   evals.py          # run the agent on the sample project and score it against the planted cases
+  report.py         # static, read-only report page (rules only) for GitHub Pages
   web/
     server.py       # local HTTP server: runs in threads, approval gate waits on the browser
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
 docs/               # functional overview and data-source decisions, for non-technical readers
-tests/              # 88 offline tests using a scripted model, incl. the web server over HTTP and
+tests/              # 93 offline tests using a scripted model, incl. the web server over HTTP and
                     #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 
@@ -216,6 +217,22 @@ Two workflows run the checks automatically:
     variables `LRISK_PROVIDER`, `LRISK_LLM_BASE_URL` and `LRISK_MODEL`.
   - **Without a key:** the job is skipped with a notice.
   - **Forks:** pull requests from forks never receive the secret.
+
+### Report page (GitHub Pages)
+
+A static, read-only report is published at **https://bipin197.github.io/lead-risk-agent/**. It is built
+by `python -m lrisk.cli report` from the rules alone (no AI) and shows:
+
+- the at-risk items, with plain-language reasons, forecast dates and supplier track records
+- rule-based options to consider, marked as not reviewed
+- market trend charts
+- the forecast backtest
+- where each data source came from and who approved its mapping
+
+The **Report page** workflow rebuilds it after every successful refresh or load, every Monday, and when
+the report code changes. It approves nothing; decisions stay in the interactive app (`./run.sh`).
+It is public, so it must only ever show sample or public data. Build it locally with
+`python -m lrisk.cli report --out site` and open `site/index.html`.
 
 ### Data on GitHub (public sources)
 
