@@ -508,3 +508,25 @@ class CommandLine(unittest.TestCase):
         self.assertIn("Your credit balance is too low", msg)
         self.assertNotIn('{"type"', msg)
         self.assertIn("nothing was loaded", msg)
+
+
+class SourceCheck(unittest.TestCase):
+    def test_only_fetchable_public_sources_pass(self):
+        from lrisk.cli import main
+        from lrisk.etl.sources import registry
+        main(["sources", "--check", "usaid_scms"])                      # passes quietly
+        for bad in ("local_csv", "usaid", "../../etc/passwd"):
+            with self.assertRaises(SystemExit) as e:
+                main(["sources", "--check", bad])
+            self.assertIn("not an approved public source", str(e.exception.code))
+        # every public source with a URL is accepted, so a new entry in sources.json needs nothing else
+        for sid, s in registry().items():
+            if s.get("public") and s.get("url"):
+                main(["sources", "--check", sid])
+
+    def test_workflows_read_sources_from_the_registry(self):
+        wf = Path(__file__).parent.parent / ".github" / "workflows"
+        for name in ("data-draft-mapping.yml", "data-load.yml"):
+            text = (wf / name).read_text()
+            self.assertIn("sources --check", text, name)
+            self.assertNotIn("type: choice", text, f"{name} hard-codes the source list again")

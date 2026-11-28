@@ -46,7 +46,19 @@ def _api_message(e: Exception) -> str:
         return text
 
 
+def fetchable_public_sources() -> list[str]:
+    """Approved sources that automation may fetch: public, with a URL (not local files)."""
+    return [sid for sid, s in registry().items() if s.get("public") and s.get("url")]
+
+
 def sources_command(args):
+    if getattr(args, "check", None):
+        ok = fetchable_public_sources()
+        if args.check not in ok:
+            raise SystemExit(f"'{args.check}' is not an approved public source. Choose one of: {', '.join(ok)}. "
+                             "To add one, add it to lrisk/etl/sources.json in a pull request.")
+        print(f"{args.check}: approved public source")
+        return
     try:
         approval = GitApproval(MAPPINGS_DIR)
     except ApprovalError:

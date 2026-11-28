@@ -150,7 +150,7 @@ lrisk/
     demo.py         # scripted stand-in for the model (serve --demo)
     static/index.html   # the whole UI: one file, no external libraries
 docs/               # functional overview and data-source decisions, for non-technical readers
-tests/              # 86 offline tests using a scripted model, incl. the web server over HTTP and
+tests/              # 88 offline tests using a scripted model, incl. the web server over HTTP and
                     #   the import layer (fixtures copy the awkward parts of the real files)
 ```
 
@@ -226,8 +226,19 @@ repository is public.
 | Workflow | When | What it does | Model? |
 |---|---|---|---|
 | **Data: monthly refresh** | 5th of each month, or by hand | `lrisk refresh`: market series with approved mappings | No |
-| **Data: draft a mapping** | By hand (Actions tab, pick a source) | The import agent drafts a mapping and opens a pull request; nothing loads | Yes |
+| **Data: draft a mapping** | By hand (Actions tab, type a source id) | The import agent drafts a mapping and opens a pull request; nothing loads | Yes |
 | **Data: load an approved source** | When a mapping is merged into main, or by hand | `lrisk ingest <source>` with the approved mapping | No |
+
+**Adding a public source:**
+1. Add an entry to `lrisk/etl/sources.json` in a pull request (`"public": true`, an `https://` URL,
+   format `csv` or `zip_csv`). For a monthly market series, also add it to the pack's `signals.json`,
+   so the agent knows which item classes it matters for. Merging approves the source.
+2. Run **Data: draft a mapping** with the new id. The workflows check the id against `sources.json`
+   and stop with the list of valid ids if it is not there; there is no other list to update.
+3. Review and merge the mapping pull request. That loads the data, and the monthly refresh keeps a
+   series current.
+
+`python -m lrisk.cli sources` lists the sources and whether each has an approved mapping.
 
 To see on your laptop what GitHub loaded, run `./run.sh --pull-data`. It backs up your local databases
 to `data/backup-<time>/`, downloads the release's copies, then starts the page as usual. The raw

@@ -11,10 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "Public source to map"
+        description: "Source id from lrisk/etl/sources.json (public sources only, e.g. usaid_scms)"
         required: true
-        type: choice
-        options: [usaid_scms, nyfed_gscpi, fred_ppi_valves, fred_ppi_fittings, fred_ppi_steel_pipe]
+        type: string
       remap:
         description: "Draft a replacement even though an approved mapping exists"
         type: boolean
@@ -49,6 +48,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+
+      - name: Check the source is on the approved list
+        run: python -m lrisk.cli sources --check "$SOURCE"
 
       - name: Check before spending model credit
         run: |
