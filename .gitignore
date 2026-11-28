@@ -7,3 +7,4 @@ data/raw/
 data/pending_mappings/
 build/
 *.egg-info/
+.vscode/
