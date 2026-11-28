@@ -61,8 +61,9 @@ def _post_json(url: str, headers: dict, body: dict, *, max_retries: int, timeout
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:  # subclass of URLError, so it must come first
-            detail = e.read().decode(errors="replace")
-            if e.code in RETRYABLE and attempt < max_retries:
+            with e:   # close the error response once read
+                detail = e.read().decode(errors="replace")
+            if e.code in RETRYABLE and attempt < max_retries and not _out_of_credit(detail):
                 time.sleep(_retry_wait(attempt, e.headers.get("retry-after")))
                 continue
             raise RuntimeError(f"API error {e.code}: {detail}") from e
@@ -241,6 +242,13 @@ def make_llm(provider: str | None = None, model: str | None = None):
     p = PROVIDERS[s.provider]
     return OpenAICompatHTTP(s.model, s.base_url, os.environ.get(s.key_env) if s.key_env else None,
                             provider=s.provider, token_param=p.get("token_param", "max_tokens"))
+
+
+def _out_of_credit(detail: str) -> bool:
+    """Some vendors (OpenAI) report an empty account as 429, like a rate limit. Waiting cannot fix
+    that, so it is not retried."""
+    d = detail.lower()
+    return any(m in d for m in ("insufficient_quota", "credit_balance", "no credits", "billing"))
 
 
 def _retry_wait(attempt: int, retry_after: str | None = None) -> float:

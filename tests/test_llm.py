@@ -160,6 +160,32 @@ class AgentOnAnotherVendor(unittest.TestCase):
         self.assertEqual((r.stop_reason, len(calls)), ("end_turn", 2))
 
 
+class NoPointlessRetries(unittest.TestCase):
+    def test_out_of_credit_429_fails_at_once_but_rate_limit_is_retried(self):
+        import urllib.error
+        calls = []
+
+        def answer(body):
+            def fake(req, timeout):
+                calls.append(1)
+                if len(calls) == 1 or body.startswith('{"error": {"code": "credit'):
+                    raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(body.encode()))
+                return io.BytesIO(json.dumps(reply("ok", finish="stop")).encode())
+            return fake
+        client = OpenAICompatHTTP("m", "https://api.example.com/v1", "k")
+        msgs = [{"role": "user", "content": "hi"}]
+        with mock.patch.object(llm_mod.time, "sleep", lambda s: None):
+            with mock.patch.object(urllib.request, "urlopen", answer('{"error": {"code": "credit_balance_exhausted"}}')):
+                with self.assertRaises(RuntimeError) as e:
+                    client.create(system="s", tools=[], messages=msgs)
+            self.assertEqual(len(calls), 1)                                    # no retries
+            self.assertIn("credit_balance_exhausted", str(e.exception))
+            calls.clear()
+            with mock.patch.object(urllib.request, "urlopen", answer('{"error": {"type": "rate_limit_exceeded"}}')):
+                self.assertEqual(client.create(system="s", tools=[], messages=msgs).stop_reason, "end_turn")
+            self.assertEqual(len(calls), 2)                                    # a real rate limit is retried
+
+
 class Settings(unittest.TestCase):
     def test_default_is_anthropic_with_its_default_model(self):
         with env(ANTHROPIC_API_KEY="k"):
