@@ -9,10 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "Source to load (it must have an approved mapping)"
+        description: "Source id from lrisk/etl/sources.json with an approved mapping (e.g. usaid_scms)"
         required: true
-        type: choice
-        options: [usaid_scms, nyfed_gscpi, fred_ppi_valves, fred_ppi_fittings, fred_ppi_steel_pipe]
+        type: string
 
 permissions:
   contents: write
@@ -43,6 +42,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           if [ -n "$INPUT_SOURCE" ]; then
+            python -m lrisk.cli sources --check "$INPUT_SOURCE"
             sources="$INPUT_SOURCE"
           else
             # mappings added or changed by this push; only public sources from the approved list

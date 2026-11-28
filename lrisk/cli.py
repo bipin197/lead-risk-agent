@@ -64,7 +64,9 @@ def main(argv=None):
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--demo", action="store_true", help="scripted stand-in for the model: no API key needed")
     s.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
-    sub.add_parser("sources", help="list the approved data sources")
+    so = sub.add_parser("sources", help="list the approved data sources")
+    so.add_argument("--check", metavar="SOURCE_ID",
+                    help="exit with an error unless this is an approved public source that can be fetched")
     g = sub.add_parser("ingest", help="fetch a source, map it, check it and load it")
     g.add_argument("source", help="an id from `sources`")
     g.add_argument("--db", help="target database (default: the source's own default)")
