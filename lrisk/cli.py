@@ -82,6 +82,13 @@ def main(argv=None):
     b.add_argument("--db", default="data/usaid.db")
     b.add_argument("--rule", choices=["lead", "slippage", "both"], default="both")
     b.add_argument("--json", action="store_true", help="print the full result as JSON")
+    rp = sub.add_parser("report", help="write a static, read-only report page (rules only, no AI)")
+    rp.add_argument("--db", default="data/lrisk.db")
+    rp.add_argument("--history-db", default="data/usaid.db", help="history used for the forecast backtest section")
+    rp.add_argument("--project")
+    rp.add_argument("--window-days", type=int, default=120)
+    rp.add_argument("--buffer-days", type=int, default=14)
+    rp.add_argument("--out", default="site", help="folder to write index.html into")
     e = sub.add_parser("eval", help="run the agent on the sample project and score it against the planted cases")
     e.add_argument("--runs", type=int, default=3)
     e.add_argument("--label", default="eval", help="a name for this configuration, used in the results file")
@@ -92,6 +99,13 @@ def main(argv=None):
     e.add_argument("--markdown", metavar="FILE", help="also write the result as Markdown (e.g. for a PR comment)")
     add_model_args(e)
     args = p.parse_args(argv)
+
+    if args.cmd == "report":
+        from lrisk.report import build
+        require_schema(args.db)
+        path = build(args.db, args.out, args.history_db, args.project, args.window_days, args.buffer_days)
+        print(f"Wrote {path}")
+        return
 
     if args.cmd == "eval":
         from lrisk.evals import compare, format_summary, run_eval

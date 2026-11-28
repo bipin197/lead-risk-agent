@@ -1,0 +1,57 @@
+name: Report page
+
+# Builds the static, read-only report (python -m lrisk.cli report: rules only, no AI) from the data
+# on the "data" release and publishes it to GitHub Pages. Public: sample and public data only.
+on:
+  workflow_run:
+    workflows: ["Data: monthly refresh", "Data: load an approved source"]
+    types: [completed]
+  schedule:
+    - cron: "0 7 * * 1"       # Mondays 07:00 UTC, so the page's dates stay current
+  push:
+    branches: [main]
+    paths: ["lrisk/report.py", ".github/workflows/report.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # after a data workflow, only when it succeeded (a failed run leaves the last good page up)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Get the current database
+        run: |
+          bash .github/scripts/datastore.sh pull
+          [ -f data/lrisk.db ] || python -m lrisk.cli init
+      - name: Build the page
+        run: python -m lrisk.cli report --out site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
