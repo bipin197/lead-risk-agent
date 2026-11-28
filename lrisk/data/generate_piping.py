@@ -206,7 +206,8 @@ def generate(db_path: str, out_dir: str | Path, seed: int = 42, n_healthy: int =
                       (d["demand_id"], PROJECT, d["area"], d["item_id"], d["qty"], d["uom"], iso(d["need_by"]), d["notes"]))
             s = d["supply"]
             if s:
-                c.execute("INSERT INTO supplies VALUES (?,?,?,?,?,?,?,?,?)",
+                c.execute("INSERT INTO supplies(supply_id, demand_id, item_id, supplier_id, po_date, promised_date, "
+                          "eta, status, notes) VALUES (?,?,?,?,?,?,?,?,?)",
                           (s["supply_id"], d["demand_id"], d["item_id"], s["supplier_id"], iso(s["po_date"]),
                            iso(s["promised_date"]), iso(s["eta"]) if s["eta"] else None, s["status"], s["notes"]))
         c.executemany("INSERT INTO supply_history(supplier_id,item_class,po_date,promised_lead_days,actual_lead_days) VALUES (?,?,?,?,?)", history)

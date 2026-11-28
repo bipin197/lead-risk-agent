@@ -4,6 +4,9 @@ A materials lead-time risk agent with **no agent framework and no SDK**: one HTT
 Messages API, and everything else written by hand so you can see how it works.
 Python 3.10+, standard library only.
 
+Not a developer? Read the [functional overview](docs/functional-overview.md): what the tool does,
+how it decides an item is at risk, and where people stay in control, in plain language.
+
 ```bash
 python -m lrisk.cli init                                  # synthetic piping data -> data/lrisk.db
 python -m unittest discover -s tests -v                   # offline tests, no API key needed
@@ -13,6 +16,24 @@ python -m lrisk.cli ask "Which items on PRJ-ALPHA are at risk, and what should w
 
 Options: `--model` (default `claude-sonnet-5-5`, or set `LRISK_MODEL`), `--max-steps`,
 `--max-tokens-total`, `--compact-at`. Every run writes a step-by-step trace to `runs/*.jsonl`.
+
+### In the browser
+
+The quickest way: `./run.sh`. It finds Python 3.10+, builds the sample database if needed, reads
+`ANTHROPIC_API_KEY` from your environment or `.env` (demo mode if there is none) and opens the page.
+`./run.sh --demo` forces demo mode, `./run.sh --reset-data` rebuilds the data, `./run.sh --help` lists the rest.
+Or run the server directly:
+
+```bash
+python -m lrisk.cli serve           # opens http://localhost:8765 (needs ANTHROPIC_API_KEY)
+python -m lrisk.cli serve --demo    # same page, scripted stand-in for the model: no API key needed
+```
+
+Ask a question, watch each lookup appear as the agent makes it, and approve or reject proposed
+actions with buttons (a rejection reason goes back to the agent). The at-risk table fills in as soon
+as the project is scanned, and every `[R7]` in the report opens the evidence behind it. Look-ahead
+window, float buffer and step limit are settings on the page. The server is standard library only,
+listens on 127.0.0.1, and has no login, so keep it local.
 
 ## Layout
 
@@ -32,7 +53,12 @@ lrisk/
     base.py         # DomainPack interface
     piping/         # pack 1: taxonomy.json, guidance.md, pack.py (substitution + long-lead rules)
   data/generate_piping.py   # synthetic data with planted cases -> data/ground_truth.json
-tests/              # 12 offline tests using a scripted model
+  web/
+    server.py       # local HTTP server: runs in threads, approval gate waits on the browser
+    demo.py         # scripted stand-in for the model (serve --demo)
+    static/index.html   # the whole UI: one file, no external libraries
+docs/               # functional overview for non-technical readers
+tests/              # 30 offline tests using a scripted model, incl. the web server over HTTP
 ```
 
 I added two supporting tables to the five core entities: `supply_history` (needed to forecast

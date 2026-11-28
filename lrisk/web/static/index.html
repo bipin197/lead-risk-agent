@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lead-Time Risk Agent</title>
+<style>
+:root {
+  --bg: #f6f6f3; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e1db;
+  --accent: #2f5bd3; --accent-soft: #e9eefc;
+  --bad: #b42318; --bad-soft: #fdecea; --warn: #8a5a00; --warn-soft: #fff3d1; --good: #1a7f37; --good-soft: #e5f4e9;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141413; --panel: #1d1d1b; --ink: #ececea; --muted: #a2a29c; --line: #34342f;
+    --accent: #87a5f7; --accent-soft: #1f2947;
+    --bad: #f4867c; --bad-soft: #3b1d1a; --warn: #e8bb55; --warn-soft: #382c10; --good: #72d08d; --good-soft: #15301f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 16px; margin: 0 6px 0 0; }
+.pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.pill.demo { background: var(--warn-soft); color: var(--warn); }
+.muted { color: var(--muted); }
+main { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 20px; padding: 20px 24px 40px; max-width: 1440px; margin: 0 auto; }
+@media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
+.card > h2 { display: flex; align-items: baseline; gap: 10px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 12px; }
+.card > h2 .count { text-transform: none; letter-spacing: 0; font-weight: 400; }
+label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 4px; }
+textarea, input, select { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+textarea:focus, input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+textarea { min-height: 92px; resize: vertical; }
+.settings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 7px 12px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { width: 100%; margin-top: 16px; padding: 10px; font-weight: 600; background: var(--accent); border-color: var(--accent); color: #fff; }
+.examples { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.examples button { text-align: left; font-size: 13px; padding: 6px 10px; color: var(--muted); }
+.error-box { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--bad-soft); color: var(--bad); font-size: 13px; }
+
+#status { font-size: 13px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted); vertical-align: 1px; }
+.dot.live { background: var(--accent); animation: pulse 1.2s infinite; }
+.dot.wait { background: var(--warn); animation: pulse 1.2s infinite; }
+.dot.ok { background: var(--good); } .dot.err { background: var(--bad); }
+@keyframes pulse { 50% { opacity: .35; } }
+
+.empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+#feed { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
+#feed li { display: grid; grid-template-columns: 62px 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+#feed li:last-child { border-bottom: 0; }
+#feed time { font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding-top: 2px; }
+#feed .say { color: var(--muted); font-style: italic; }
+#feed .bad { color: var(--bad); } #feed .warn { color: var(--warn); } #feed .good { color: var(--good); }
+.tag { font-size: 11px; padding: 0 6px; border-radius: 4px; margin-left: 6px; }
+.tag.bad { background: var(--bad-soft); color: var(--bad); }
+
+.ref { font-family: var(--mono); font-size: 11.5px; line-height: 1.4; padding: 0 5px; margin: 0 1px; border-radius: 4px; border: 1px solid var(--accent); color: var(--accent); background: transparent; cursor: pointer; vertical-align: 1px; }
+.ref:hover { background: var(--accent-soft); }
+
+.approval { border: 2px solid var(--warn); background: var(--warn-soft); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; }
+.approval.approved { border-color: var(--good); background: var(--good-soft); }
+.approval.rejected, .approval.expired { border-color: var(--line); background: transparent; }
+.ap-title { font-weight: 600; font-size: 15px; }
+.ap-why { margin: 6px 0 10px; }
+.ap-details { font-family: var(--mono); font-size: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 0 0 10px; white-space: pre-wrap; }
+.ap-actions { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; }
+.ap-actions .approve { background: var(--good); border-color: var(--good); color: #fff; font-weight: 600; }
+.ap-actions .reject { color: var(--bad); border-color: var(--bad); }
+.ap-status { font-size: 13px; margin-top: 8px; font-weight: 600; }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+#items th { cursor: pointer; user-select: none; }
+#items th[aria-sort="ascending"]::after { content: " \2191"; } #items th[aria-sort="descending"]::after { content: " \2193"; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.float { display: inline-block; min-width: 44px; text-align: center; padding: 1px 6px; border-radius: 4px; font-weight: 600; }
+.float.late { background: var(--bad-soft); color: var(--bad); }
+.float.tight { background: var(--warn-soft); color: var(--warn); }
+td.mono { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+
+#report h2, #report h3, #report h4 { font-size: 15px; margin: 18px 0 8px; } #report h2:first-child { margin-top: 0; }
+#report p { margin: 8px 0; } #report ul, #report ol { margin: 8px 0; padding-left: 22px; }
+#report code { font-family: var(--mono); font-size: 12.5px; background: var(--bg); padding: 0 4px; border-radius: 4px; }
+.footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.warning { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); font-size: 13px; }
+.warning ul { margin: 6px 0 0; padding-left: 18px; }
+
+dialog { width: min(760px, 92vw); max-height: 82vh; border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--ink); }
+dialog::backdrop { background: rgba(0, 0, 0, .4); }
+.dlg-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.dlg-head h3 { margin: 0; font-size: 15px; } .dlg-head .muted { flex: 1; font-size: 13px; }
+.dlg-body { padding: 14px 18px; overflow: auto; max-height: calc(82vh - 60px); }
+.dlg-body pre { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lead-Time Risk Agent</h1>
+  <span id="mode" class="pill">connecting…</span>
+  <span id="asof" class="muted"></span>
+  <span style="flex:1"></span>
+  <span id="status" class="muted"><span class="dot"></span>Idle</span>
+</header>
+
+<main>
+  <div>
+    <form id="ask" class="card" autocomplete="off">
+      <h2>Ask</h2>
+      <label for="question">Your question</label>
+      <textarea id="question" required maxlength="2000" placeholder="Which items are at risk, and what should we do?"></textarea>
+      <div class="examples" id="examples"></div>
+      <label for="project">Project</label>
+      <select id="project"></select>
+      <div class="settings">
+        <div><label for="window_days">Look ahead (days)</label><input id="window_days" type="number"></div>
+        <div><label for="buffer_days">Buffer (days)</label><input id="buffer_days" type="number"></div>
+        <div><label for="max_steps">Max steps</label><input id="max_steps" type="number"></div>
+      </div>
+      <div class="hint">Items with less float than the buffer are flagged. The agent stops after the max steps and writes up what it has.</div>
+      <button class="primary" id="go" type="submit">Run</button>
+      <div id="form-error" class="error-box" hidden></div>
+    </form>
+
+    <section class="card">
+      <h2>Activity</h2>
+      <ul id="feed"></ul>
+      <div class="empty" id="feed-empty">Nothing yet. Ask a question to start a run.</div>
+    </section>
+  </div>
+
+  <div>
+    <section class="card" id="approvals-card" hidden>
+      <h2>Needs your decision</h2>
+      <div id="approvals"></div>
+    </section>
+
+    <section class="card">
+      <h2>At-risk items <span class="count muted" id="items-count"></span></h2>
+      <div class="table-wrap"><table id="items" hidden>
+        <thead><tr>
+          <th data-key="demand_id">Demand</th><th data-key="description">Item</th><th data-key="need_by">Need-by</th>
+          <th data-key="float_days_forecast">Float (days)</th><th data-key="supplier_id">Supplier</th>
+          <th data-key="status">Status</th><th data-key="reason">Why</th>
+        </tr></thead><tbody></tbody>
+      </table></div>
+      <div class="empty" id="items-empty">Items appear here as soon as the agent scans the project.</div>
+    </section>
+
+    <section class="card">
+      <h2>Report</h2>
+      <div id="report"><div class="empty">The written report appears here when the run finishes. Click a reference such as <button class="ref" type="button" disabled>R1</button> to see the evidence behind a statement.</div></div>
+      <div id="report-footer"></div>
+    </section>
+  </div>
+</main>
+
+<dialog id="evidence">
+  <div class="dlg-head"><h3 id="ev-title">Evidence</h3><span class="muted" id="ev-sub"></span><button type="button" id="ev-close">Close</button></div>
+  <div class="dlg-body"><pre id="ev-body"></pre></div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const nice = (a) => String(a || "").toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const clock = (t) => new Date((t || Date.now() / 1000) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+const LABELS = {
+  find_at_risk: (i) => `Scanning ${i.project} for at-risk items` + (i.window_days ? ` (next ${i.window_days} days)` : "") + (i.offset ? `, from item ${i.offset + 1}` : ""),
+  get_demand_detail: (i) => `Opening demand ${i.demand_id}`,
+  get_supplier_history: (i) => `Checking ${i.supplier_id}'s delivery record for ${nice(i.item_class)}`,
+  compute_float: (i) => `Calculating float: need-by ${i.need_by}, arrival ${i.eta}`,
+  lookup_item_class: (i) => `Looking up item type ${nice(i.item_class)}`,
+  find_substitutes: (i) => `Searching stock for substitutes for ${i.item_id}`,
+  propose_action: (i) => `Proposing: ${nice(i.action_type)} for ${i.demand_id}`,
+  recall_result: (i) => `Re-reading earlier evidence ${i.ref}`,
+};
+const label = (tool, input) => (LABELS[tool] ? LABELS[tool](input || {}) : tool);
+
+// Inline markdown: escape first, then add the few tags we allow. [R7] and [R1, R3] become evidence buttons.
+function inline(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])_([^_]+)_(?=$|[\s).,;:])/g, "$1<em>$2</em>")
+    .replace(/\[(R\d+(?:\s*,\s*R\d+)*)\]/g, (m, g) => g.split(/\s*,\s*/).map((r) => `<button type="button" class="ref" data-ref="${r}">${r}</button>`).join(""));
+}
+
+const BLOCK = /^(#{1,4}\s|\s*\||\s*[-*]\s|\s*\d+[.)]\s)/;
+function md(src) {
+  const lines = String(src || "").replace(/\r/g, "").split("\n");
+  const out = [];
+  let i = 0;
+  const cells = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if (!l.trim()) { i++; continue; }
+    if ((m = l.match(/^(#{1,4})\s+(.*)$/))) { const n = Math.min(m[1].length + 1, 4); out.push(`<h${n}>${inline(m[2])}</h${n}>`); i++; continue; }
+    if (/^\s*\|/.test(l)) {
+      const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]);
+      const body = rows.filter((r) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(r) || !r.includes("-"));
+      const [head, ...rest] = body.map(cells);
+      out.push(`<div class="table-wrap"><table><thead><tr>${(head || []).map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>` +
+        rest.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("") + "</tbody></table></div>");
+      continue;
+    }
+    const list = (re, tag) => {
+      const items = [];
+      while (i < lines.length && re.test(lines[i])) items.push(lines[i++].replace(re, ""));
+      out.push(`<${tag}>${items.map((t) => `<li>${inline(t)}</li>`).join("")}</${tag}>`);
+    };
+    if (/^\s*[-*]\s+/.test(l)) { list(/^\s*[-*]\s+/, "ul"); continue; }
+    if (/^\s*\d+[.)]\s+/.test(l)) { list(/^\s*\d+[.)]\s+/, "ol"); continue; }
+    const para = [lines[i++]];
+    while (i < lines.length && lines[i].trim() && !BLOCK.test(lines[i])) para.push(lines[i++]);
+    out.push(`<p>${inline(para.join(" "))}</p>`);
+  }
+  return out.join("\n");
+}
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || `Request failed (${r.status})`), { status: r.status });
+  return data;
+}
+
+// ------------------------------------------------------------------ state
+let meta = null;
+let run = null; // { id, seq, refs: {R1: {tool, input}}, items: Map, sort: {key, dir}, buffer, maxSteps, step, tokens }
+
+function setStatus(kind, text) {
+  $("#status").innerHTML = `<span class="dot ${kind}"></span>${esc(text)}`;
+}
+
+function feed(html, t) {
+  $("#feed-empty").hidden = true;
+  const li = document.createElement("li");
+  li.innerHTML = `<time>${clock(t)}</time><div>${html}</div>`;
+  const f = $("#feed");
+  const atBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 40;
+  f.appendChild(li);
+  if (atBottom) f.scrollTop = f.scrollHeight;
+}
+
+function refButton(ref) {
+  return ref ? `<button type="button" class="ref" data-ref="${esc(ref)}">${esc(ref)}</button>` : "";
+}
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  try {
+    meta = await api("/api/meta");
+  } catch (e) {
+    $("#mode").textContent = "server not reachable";
+    return;
+  }
+  $("#mode").textContent = meta.demo ? "Demo mode: scripted, not AI" : `Model: ${meta.model}`;
+  $("#mode").classList.toggle("demo", meta.demo);
+  $("#asof").textContent = meta.as_of ? `Data as of ${meta.as_of} · ${nice(meta.pack)} pack` : "";
+  $("#project").innerHTML = meta.projects.map((p) => `<option>${esc(p)}</option>`).join("");
+  for (const [k, v] of Object.entries(meta.defaults)) {
+    const el = $("#" + k);
+    el.value = v; el.min = meta.limits[k][0]; el.max = meta.limits[k][1];
+  }
+  const p = meta.projects[0] || "the project";
+  const examples = [`Which items on ${p} are at risk, and what should we do?`, "Which valves are at risk, and why?",
+    "Is there stock on hand that could cover any late items?"];
+  $("#examples").innerHTML = examples.map((q) => `<button type="button">${esc(q)}</button>`).join("");
+  $("#examples").onclick = (e) => { const b = e.target.closest("button"); if (b) { $("#question").value = b.textContent; $("#question").focus(); } };
+  if (!$("#question").value) $("#question").value = examples[0];
+}
+
+// ------------------------------------------------------------------ start a run
+$("#ask").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#form-error").hidden = true;
+  const body = {
+    question: $("#question").value, project: $("#project").value,
+    window_days: Number($("#window_days").value), buffer_days: Number($("#buffer_days").value), max_steps: Number($("#max_steps").value),
+  };
+  $("#go").disabled = true;
+  try {
+    const { run_id } = await api("/api/runs", body);
+    reset(run_id, body);
+    poll();
+  } catch (err) {
+    $("#form-error").textContent = err.message;
+    $("#form-error").hidden = false;
+    $("#go").disabled = false;
+  }
+});
+
+function reset(id, body) {
+  run = { id, seq: 0, refs: {}, items: new Map(), total: 0, sort: { key: "float_days_forecast", dir: 1 },
+          buffer: body.buffer_days, maxSteps: body.max_steps, step: 0, tokens: 0, project: body.project };
+  $("#feed").innerHTML = ""; $("#feed-empty").hidden = true;
+  $("#approvals").innerHTML = ""; $("#approvals-card").hidden = true;
+  $("#items tbody").innerHTML = ""; $("#items").hidden = true; $("#items-empty").hidden = false; $("#items-count").textContent = "";
+  $("#report").innerHTML = `<div class="empty">Working… the report appears when the run finishes.</div>`;
+  $("#report-footer").innerHTML = "";
+  feed(`<strong>Question:</strong> ${esc(body.question)} <span class="muted">(${esc(body.project)})</span>`);
+  setStatus("live", "Starting…");
+}
+
+// ------------------------------------------------------------------ polling
+async function poll() {
+  if (!run) return;
+  const id = run.id;
+  let s;
+  try {
+    s = await api(`/api/runs/${id}?since=${run.seq}`);
+  } catch (e) {
+    if (e.status === 404) { setStatus("err", "Run lost (server restarted?)"); $("#go").disabled = false; return; }
+    setStatus("err", "Connection problem, retrying…");
+    setTimeout(poll, 2000);
+    return;
+  }
+  if (!run || run.id !== id) return;
+  for (const ev of s.events) { handle(ev); run.seq = ev.seq + 1; }
+  syncApprovals(s.pending);
+  if (s.status === "running") {
+    if (s.pending.length) setStatus("wait", `Waiting for your decision (${s.pending.length})`);
+    else setStatus("live", `Working · step ${run.step} of ${run.maxSteps}`);
+    document.title = (s.pending.length ? `(${s.pending.length}) Decision needed · ` : "Working · ") + "Lead-Time Risk Agent";
+    setTimeout(poll, 600);
+  } else {
+    finish(s);
+  }
+}
+
+function handle(ev) {
+  switch (ev.kind) {
+    case "llm_response":
+      run.step = ev.step || run.step;
+      run.tokens += (ev.usage?.input_tokens || 0) + (ev.usage?.output_tokens || 0);
+      if (ev.stop_reason === "tool_use" && ev.text && ev.text.trim()) feed(`<span class="say">“${esc(ev.text.trim())}”</span>`, ev.t);
+      if (ev.stop_reason === "max_tokens") feed(`<span class="warn">The answer was cut off by the length limit; asking it to continue.</span>`, ev.t);
+      break;
+    case "tool_result": {
+      run.refs[ev.ref] = { tool: ev.tool, input: ev.input };
+      const err = ev.is_error ? `<span class="tag bad">${ev.tool === "propose_action" ? "not saved" : "error"}</span>` : "";
+      feed(`${esc(label(ev.tool, ev.input))} ${refButton(ev.ref)}${err}`, ev.t);
+      if (ev.tool === "find_at_risk" && !ev.is_error) loadItems(ev.ref);
+      break;
+    }
+    case "approval_request":
+      addApproval(ev);
+      feed(`<span class="warn">Waiting for your decision: ${esc(nice(ev.input?.action_type))} for ${esc(ev.input?.demand_id)}</span>`, ev.t);
+      break;
+    case "approval":
+      feed(ev.approved ? `<span class="good">Approved: ${esc(nice(ev.input?.action_type))} for ${esc(ev.input?.demand_id)}</span>`
+                       : `<span class="bad">Rejected: ${esc(nice(ev.input?.action_type))} for ${esc(ev.input?.demand_id)}</span> <span class="muted">(${esc(ev.note)})</span>`, ev.t);
+      break;
+    case "compaction":
+      feed(`<span class="muted">Condensed ${ev.blocks} older results to save memory; they can still be re-read.</span>`, ev.t);
+      break;
+    case "tool_exception":
+      feed(`<span class="bad">A lookup failed: ${esc(ev.error)}</span>`, ev.t);
+      break;
+    case "budget_exceeded":
+      feed(`<span class="warn">Limit reached (${esc(ev.reason)}). Writing up what it has.</span>`, ev.t);
+      break;
+    case "run_end":
+      feed(`<span class="good">Finished.</span> <span class="muted">${ev.steps} steps</span>`, ev.t);
+      break;
+    case "run_error":
+      feed(`<span class="bad">The run failed: ${esc(ev.error)}</span>`, ev.t);
+      break;
+  }
+}
+
+function finish(s) {
+  document.title = "Lead-Time Risk Agent";
+  $("#go").disabled = false;
+  if (s.status === "error") {
+    setStatus("err", "Failed");
+    $("#report").innerHTML = `<div class="error-box">${esc(s.error)}</div>`;
+    return;
+  }
+  const r = s.result;
+  setStatus("ok", `Finished · ${r.steps} steps`);
+  $("#report").innerHTML = md(r.report) || `<div class="empty">The agent returned no report.</div>`;
+  const stop = r.stop === "end_turn" ? "Finished normally" : r.stop.startsWith("budget") ? `Stopped at the limit (${r.stop.replace(/^budget: /, "")})` : `Stopped: ${r.stop}`;
+  let html = `<div>${esc(stop)} · ${r.steps} steps · ${(r.input_tokens + r.output_tokens).toLocaleString()} tokens · ` +
+             `${r.approved_actions.length} action(s) approved, ${r.rejected_actions.length} rejected</div>`;
+  if (r.unknown_refs.length) html += `<div class="warning">The report cites evidence that does not exist: ${r.unknown_refs.map(esc).join(", ")}. Treat those statements as unverified.</div>`;
+  if (r.uncited_numeric_lines.length) html += `<div class="warning">${r.uncited_numeric_lines.length} line(s) contain numbers with no evidence reference. Check them before acting:<ul>${r.uncited_numeric_lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>`;
+  $("#report-footer").innerHTML = `<div class="footer">${html}</div>`;
+}
+
+// ------------------------------------------------------------------ approvals
+function addApproval(ev) {
+  const i = ev.input || {};
+  const el = document.createElement("div");
+  el.className = "approval";
+  el.id = `ap-${ev.id}`;
+  const details = i.details && Object.keys(i.details).length ? `<pre class="ap-details">${esc(JSON.stringify(i.details, null, 2))}</pre>` : "";
+  el.innerHTML = `<div class="ap-title">${esc(nice(i.action_type))} <span class="muted">for demand</span> ${esc(i.demand_id)}</div>
+    <div class="ap-why">${inline(i.rationale || "")}</div>${details}
+    <div class="ap-actions">
+      <button type="button" class="approve">Approve</button>
+      <input class="reason" placeholder="Reason, if you reject (the agent will read it)" maxlength="500">
+      <button type="button" class="reject">Reject</button>
+    </div>
+    <div class="ap-status" hidden></div>`;
+  el.querySelector(".approve").onclick = () => decide(ev.id, true, "", el);
+  el.querySelector(".reject").onclick = () => decide(ev.id, false, el.querySelector(".reason").value, el);
+  el.querySelector(".reason").addEventListener("keydown", (e) => { if (e.key === "Enter") decide(ev.id, false, e.target.value, el); });
+  $("#approvals").prepend(el);
+  $("#approvals-card").hidden = false;
+  el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function closeCard(el, cls, text) {
+  el.dataset.closed = "1";
+  el.classList.add(cls);
+  el.querySelectorAll("button, input").forEach((b) => (b.disabled = true));
+  const st = el.querySelector(".ap-status");
+  st.textContent = text; st.hidden = false;
+}
+
+async function decide(aid, approved, reason, el) {
+  if (el.dataset.closed) return;
+  el.querySelectorAll("button, input").forEach((b) => (b.disabled = true));
+  try {
+    await api(`/api/runs/${run.id}/approvals/${aid}`, { approved, reason });
+    closeCard(el, approved ? "approved" : "rejected", approved ? "Approved. Recorded in the action log." : `Rejected${reason.trim() ? `: ${reason.trim()}` : ""}. The agent has been told why.`);
+  } catch (e) {
+    if (e.status === 409) closeCard(el, "expired", "No longer waiting for an answer.");
+    else { el.querySelectorAll("button, input").forEach((b) => (b.disabled = false)); alert(e.message); }
+  }
+}
+
+function syncApprovals(pending) {
+  const open = new Set(pending.map((p) => `ap-${p.id}`));
+  document.querySelectorAll(".approval:not([data-closed])").forEach((el) => {
+    if (!open.has(el.id)) closeCard(el, "expired", "No longer waiting for an answer (timed out or the run ended).");
+  });
+}
+
+// ------------------------------------------------------------------ at-risk table
+async function loadItems(ref) {
+  const id = run.id;
+  try {
+    const { data } = await api(`/api/runs/${id}/refs/${ref}`);
+    if (!run || run.id !== id) return;
+    for (const it of data.items || []) run.items.set(it.demand_id, { ...it, reason: (it.risk_reasons || [])[0] || "", ref });
+    run.total = Math.max(run.total, data.total_at_risk || 0);
+    renderItems();
+  } catch (e) { /* the feed already shows the lookup; the table is a convenience */ }
+}
+
+function renderItems() {
+  const rows = [...run.items.values()];
+  const { key, dir } = run.sort;
+  rows.sort((a, b) => {
+    const x = a[key] ?? "", y = b[key] ?? "";
+    return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
+  });
+  $("#items tbody").innerHTML = rows.map((r) => {
+    const f = r.float_days_forecast;
+    const cls = f < 0 ? "late" : f < run.buffer ? "tight" : "";
+    return `<tr><td class="mono">${esc(r.demand_id)}</td><td>${esc(r.description)}</td><td class="mono">${esc(r.need_by)}</td>
+      <td class="num"><span class="float ${cls}">${esc(f)}</span></td><td class="mono">${esc(r.supplier_id || "none")}</td>
+      <td>${esc(nice(r.status))}${r.po_count > 1 ? ` <span class="muted">(${r.po_count} POs)</span>` : ""}</td>
+      <td>${esc(r.reason)} ${refButton(r.ref)}</td></tr>`;
+  }).join("");
+  $("#items").hidden = rows.length === 0;
+  $("#items-empty").hidden = rows.length > 0;
+  $("#items-empty").textContent = "No items are at risk in this window.";
+  $("#items-count").textContent = rows.length ? `${rows.length} shown of ${run.total} at risk` : "";
+  document.querySelectorAll("#items th").forEach((th) => th.setAttribute("aria-sort", th.dataset.key === key ? (dir > 0 ? "ascending" : "descending") : "none"));
+}
+
+$("#items thead").addEventListener("click", (e) => {
+  const th = e.target.closest("th");
+  if (!th || !run) return;
+  run.sort = { key: th.dataset.key, dir: run.sort.key === th.dataset.key ? -run.sort.dir : 1 };
+  renderItems();
+});
+
+// ------------------------------------------------------------------ evidence viewer
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button.ref[data-ref]");
+  if (b && run) showEvidence(b.dataset.ref);
+});
+
+async function showEvidence(ref) {
+  const known = run.refs[ref];
+  $("#ev-title").textContent = `Evidence ${ref}`;
+  $("#ev-sub").textContent = known ? label(known.tool, known.input) : "";
+  $("#ev-body").textContent = "Loading…";
+  $("#evidence").showModal();
+  try {
+    const { data } = await api(`/api/runs/${run.id}/refs/${ref}`);
+    $("#ev-body").textContent = JSON.stringify(data, null, 2);
+  } catch (e) {
+    $("#ev-body").textContent = e.status === 404 ? `There is no evidence ${ref} in this run. A statement citing it is unverified.` : e.message;
+  }
+}
+$("#ev-close").onclick = () => $("#evidence").close();
+$("#evidence").addEventListener("click", (e) => { if (e.target === $("#evidence")) $("#evidence").close(); });
+
+boot();
+</script>
+</body>
+</html>

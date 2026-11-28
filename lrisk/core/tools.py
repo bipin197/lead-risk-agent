@@ -30,6 +30,8 @@ class Tool:
     input_schema: dict
     fn: Callable[[dict], Any]
     requires_approval: bool = False
+    # Optional pre-check for gated tools: raise ToolError before a human is asked to approve.
+    validate: Callable[[dict], None] | None = None
 
     def spec(self) -> dict:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
@@ -40,6 +42,7 @@ class ToolContext:
     db_path: str
     pack: DomainPack
     risk_buffer_days: int = 14
+    default_window_days: int = 120   # look-ahead used when the model does not pass window_days
     _as_of: date | None = field(default=None, repr=False)
 
     @property
@@ -91,16 +94,12 @@ def supplier_stats(ctx: ToolContext, supplier_id: str | None, item_class: str) -
     }
 
 
-def _forecast(ctx: ToolContext, row: dict, attrs: dict) -> dict:
-    """Conservative ETA forecast for one demand row (joined with its supply, if any)."""
-    if not row.get("supply_id"):
-        lead = ctx.pack.typical_lead_days(row["item_class"], attrs)
-        eta = ctx.as_of + timedelta(days=lead)
-        return {"method": "no PO: today + pack typical lead", "lead_days": lead, "eta_forecast": eta.isoformat()}
-    stated = _d(row.get("eta")) or _d(row["promised_date"])
-    stats = supplier_stats(ctx, row["supplier_id"], row["item_class"])
+def _forecast_supply(ctx: ToolContext, s: dict, item_class: str) -> dict:
+    """Conservative ETA forecast for one open PO."""
+    stated = _d(s["eta"]) or _d(s["promised_date"])
+    stats = supplier_stats(ctx, s["supplier_id"], item_class)
     if "actual_lead_p90" in stats:
-        hist_eta = _d(row["po_date"]) + timedelta(days=stats["actual_lead_p90"])
+        hist_eta = _d(s["po_date"]) + timedelta(days=stats["actual_lead_p90"])
         eta = max(stated, hist_eta)
         method = f"max(stated ETA, PO date + p90 actual lead from {stats['basis']})"
     else:
@@ -108,53 +107,111 @@ def _forecast(ctx: ToolContext, row: dict, attrs: dict) -> dict:
     return {"method": method, "eta_forecast": eta.isoformat(), "stats": stats}
 
 
-def _demand_rows(ctx: ToolContext, where: str, params: tuple) -> list[dict]:
+def _forecast_no_po(ctx: ToolContext, item_class: str, attrs: dict) -> dict:
+    """Forecast for quantity with no PO yet: order today, wait the pack's typical lead."""
+    lead = ctx.pack.typical_lead_days(item_class, attrs)
+    eta = ctx.as_of + timedelta(days=lead)
+    return {"method": "no PO: today + pack typical lead", "lead_days": lead, "eta_forecast": eta.isoformat()}
+
+
+_DEMAND_COLS = ("demand_id", "project", "area", "qty", "uom", "need_by", "demand_notes",
+                "item_id", "item_class", "description")
+_SUPPLY_COLS = ("supply_id", "supplier_id", "supply_qty", "po_date", "promised_date", "eta", "status", "supply_notes")
+
+
+def _demands(ctx: ToolContext, where: str, params: tuple) -> list[dict]:
+    """One dict per demand, with all its POs in d['supplies'] (a demand may have several: split orders)."""
     sql = f"""
         SELECT d.demand_id, d.project, d.area, d.qty, d.uom, d.need_by, d.notes AS demand_notes,
                i.item_id, i.item_class, i.description, i.attrs_json,
-               s.supply_id, s.supplier_id, s.po_date, s.promised_date, s.eta, s.status, s.notes AS supply_notes
+               s.supply_id, s.supplier_id, s.qty AS supply_qty, s.po_date, s.promised_date, s.eta, s.status,
+               s.notes AS supply_notes
         FROM demands d
         JOIN items i ON i.item_id = d.item_id
         LEFT JOIN supplies s ON s.demand_id = d.demand_id
-        WHERE {where}"""
+        WHERE {where}
+        ORDER BY d.demand_id, s.po_date, s.supply_id"""
     with connect(ctx.db_path) as c:
-        return [dict(r) for r in c.execute(sql, params).fetchall()]
+        rows = c.execute(sql, params).fetchall()
+    out: dict[str, dict] = {}
+    for r in rows:
+        d = out.get(r["demand_id"])
+        if d is None:
+            d = out[r["demand_id"]] = {k: r[k] for k in _DEMAND_COLS}
+            d["attrs"] = json.loads(r["attrs_json"])
+            d["supplies"] = []
+        if r["supply_id"]:
+            d["supplies"].append({k: r[k] for k in _SUPPLY_COLS})
+    return list(out.values())
 
 
-def _assess(ctx: ToolContext, row: dict) -> dict:
-    attrs = json.loads(row["attrs_json"])
-    need = _d(row["need_by"])
-    fc = _forecast(ctx, row, attrs)
-    eta_fc = _d(fc["eta_forecast"])
-    float_fc = (need - eta_fc).days
+def _uncovered_qty(d: dict) -> float:
+    covered = sum(d["qty"] if s["supply_qty"] is None else s["supply_qty"] for s in d["supplies"])
+    left = d["qty"] - covered
+    return left if left > 1e-9 else 0.0
+
+
+def _assess(ctx: ToolContext, d: dict) -> dict:
+    """Assess a demand across all its open POs plus any unordered quantity.
+    The demand is only complete when the last of these arrives, so the latest forecast drives the float."""
+    need = _d(d["need_by"])
     buf = ctx.risk_buffer_days
+    multi = len(d["supplies"]) > 1
+    lines: list[dict] = []   # one per open PO, plus one for any unordered qty
     reasons: list[str] = []
-    float_stated = None
-    if row.get("supply_id"):
-        stated = _d(row.get("eta")) or _d(row["promised_date"])
-        float_stated = (need - stated).days
-        if float_stated < buf:
-            reasons.append(f"stated ETA leaves {float_stated} days float (< {buf} buffer)")
-        elif float_fc < buf:
-            reasons.append(f"stated ETA looks fine, but supplier history suggests ETA {fc['eta_forecast']}, leaving {float_fc} days float")
-    elif float_fc < buf:
-        reasons.append(f"no PO placed; ordering today gives forecast ETA {fc['eta_forecast']} ({float_fc} days float)")
-    return {
-        "demand_id": row["demand_id"],
-        "item_id": row["item_id"],
-        "item_class": row["item_class"],
-        "description": row["description"],
-        "area": row["area"],
-        "qty": row["qty"],
-        "uom": row["uom"],
-        "need_by": row["need_by"],
-        "supplier_id": row.get("supplier_id"),
-        "status": row.get("status") or "NO_PO",
-        "float_days_stated": float_stated,
-        "float_days_forecast": float_fc,
+
+    for s in d["supplies"]:
+        if s["status"] == "DELIVERED":
+            continue
+        fc = _forecast_supply(ctx, s, d["item_class"])
+        f_st = (need - (_d(s["eta"]) or _d(s["promised_date"]))).days
+        f_fc = (need - _d(fc["eta_forecast"])).days
+        tag = f"{s['supply_id']}: " if multi else ""
+        if f_st < buf:
+            reasons.append(f"{tag}stated ETA leaves {f_st} days float (< {buf} buffer)")
+        elif f_fc < buf:
+            reasons.append(f"{tag}stated ETA looks fine, but supplier history suggests ETA {fc['eta_forecast']}, "
+                           f"leaving {f_fc} days float")
+        lines.append({"supply_id": s["supply_id"], "supplier_id": s["supplier_id"], "status": s["status"],
+                      "qty": d["qty"] if s["supply_qty"] is None else s["supply_qty"],
+                      "eta_forecast": fc["eta_forecast"], "float_days_stated": f_st, "float_days_forecast": f_fc})
+
+    uncovered = _uncovered_qty(d)
+    if uncovered:
+        fc = _forecast_no_po(ctx, d["item_class"], d["attrs"])
+        f_fc = (need - _d(fc["eta_forecast"])).days
+        if f_fc < buf:
+            what = f"no PO for {uncovered:g} of {d['qty']:g} {d['uom']}" if d["supplies"] else "no PO placed"
+            reasons.append(f"{what}; ordering today gives forecast ETA {fc['eta_forecast']} ({f_fc} days float)")
+        lines.append({"supply_id": None, "supplier_id": None, "status": "NO_PO", "qty": uncovered,
+                      "eta_forecast": fc["eta_forecast"], "float_days_stated": None, "float_days_forecast": f_fc})
+
+    worst = min(lines, key=lambda x: x["float_days_forecast"]) if lines else None
+    stated = [x["float_days_stated"] for x in lines if x["float_days_stated"] is not None]
+    out = {
+        "demand_id": d["demand_id"],
+        "item_id": d["item_id"],
+        "item_class": d["item_class"],
+        "description": d["description"],
+        "area": d["area"],
+        "qty": d["qty"],
+        "uom": d["uom"],
+        "need_by": d["need_by"],
+        "supplier_id": worst["supplier_id"] if worst else None,   # of the line that drives the float
+        "status": worst["status"] if worst else "DELIVERED",
+        "po_count": len(d["supplies"]),
+        "float_days_stated": min(stated) if stated else None,
+        "float_days_forecast": worst["float_days_forecast"] if worst else None,
         "at_risk": bool(reasons),
         "risk_reasons": reasons,
     }
+    if len(lines) > 1:
+        out["open_lines"] = lines  # only shown when it matters, to keep pages small
+    return out
+
+
+def _is_open(d: dict) -> bool:
+    return any(s["status"] != "DELIVERED" for s in d["supplies"]) or _uncovered_qty(d) > 0
 
 
 # ---------------------------------------------------------------- tools
@@ -163,25 +220,26 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
 
     def find_at_risk(inp: dict) -> dict:
         project = inp["project"]
-        window = int(inp.get("window_days", 120))
+        window = int(inp.get("window_days", ctx.default_window_days))
         limit = min(int(inp.get("limit", 20)), 50)
         offset = int(inp.get("offset", 0))
         cls = inp.get("item_class")
         horizon = (ctx.as_of + timedelta(days=window)).isoformat()
-        where = "d.project=? AND d.need_by<=? AND (s.status IS NULL OR s.status!='DELIVERED')"
+        where = "d.project=? AND d.need_by<=?"
         params: tuple = (project, horizon)
         if cls:
             where += " AND i.item_class=?"
             params += (cls,)
-        rows = _demand_rows(ctx, where, params)
-        if not rows:
+        # "Open" is decided per demand, after grouping: one open PO, or unordered qty, keeps it open.
+        demands = [d for d in _demands(ctx, where, params) if _is_open(d)]
+        if not demands:
             raise ToolError(f"No open demands for project '{project}' within {window} days. Check the project code or widen window_days.")
-        assessed = [a for a in (_assess(ctx, r) for r in rows) if a["at_risk"]]
+        assessed = [a for a in (_assess(ctx, d) for d in demands) if a["at_risk"]]
         assessed.sort(key=lambda a: a["float_days_forecast"])
         page = assessed[offset: offset + limit]
         return {
             "as_of": ctx.as_of.isoformat(),
-            "open_demands_scanned": len(rows),
+            "open_demands_scanned": len(demands),
             "total_at_risk": len(assessed),
             "offset": offset,
             "returned": len(page),
@@ -190,19 +248,25 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
         }
 
     def get_demand_detail(inp: dict) -> dict:
-        rows = _demand_rows(ctx, "d.demand_id=?", (inp["demand_id"],))
-        if not rows:
+        found = _demands(ctx, "d.demand_id=?", (inp["demand_id"],))
+        if not found:
             raise ToolError(f"Unknown demand_id '{inp['demand_id']}'. Use find_at_risk to get valid ids.")
-        r = rows[0]
-        out = _assess(ctx, r)
+        d = found[0]
+        out = _assess(ctx, d)
+        out.pop("open_lines", None)  # superseded by the full per-PO detail below
+        uncovered = _uncovered_qty(d)
         out.update({
-            "attrs": json.loads(r["attrs_json"]),
-            "demand_notes": r["demand_notes"],
-            "po_date": r["po_date"],
-            "promised_date": r["promised_date"],
-            "supplier_eta": r["eta"],
-            "supply_notes": r["supply_notes"],
-            "forecast": _forecast(ctx, r, json.loads(r["attrs_json"])),
+            "attrs": d["attrs"],
+            "demand_notes": d["demand_notes"],
+            "supplies": [{
+                "supply_id": s["supply_id"], "supplier_id": s["supplier_id"],
+                "qty": d["qty"] if s["supply_qty"] is None else s["supply_qty"],
+                "status": s["status"], "po_date": s["po_date"], "promised_date": s["promised_date"],
+                "supplier_eta": s["eta"], "notes": s["supply_notes"],
+                "forecast": None if s["status"] == "DELIVERED" else _forecast_supply(ctx, s, d["item_class"]),
+            } for s in d["supplies"]],
+            "uncovered_qty": uncovered,
+            "uncovered_forecast": _forecast_no_po(ctx, d["item_class"], d["attrs"]) if uncovered else None,
         })
         return out
 
@@ -246,12 +310,18 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
                             "qty_available": s["qty_available"], "note": note})
         return {"item_id": inp["item_id"], "candidates": out, "count": len(out)}
 
-    def propose_action(inp: dict) -> dict:
+    def validate_action(inp: dict) -> None:
         if inp["action_type"] not in pack.action_types:
             raise ToolError(f"action_type must be one of {pack.action_types}")
+        if not str(inp["rationale"]).strip():
+            raise ToolError("rationale is empty. Explain why, citing evidence refs like [R3].")
         with connect(ctx.db_path) as c:
             if not c.execute("SELECT 1 FROM demands WHERE demand_id=?", (inp["demand_id"],)).fetchone():
-                raise ToolError(f"Unknown demand_id '{inp['demand_id']}'.")
+                raise ToolError(f"Unknown demand_id '{inp['demand_id']}'. Use find_at_risk to get valid ids.")
+
+    def propose_action(inp: dict) -> dict:
+        validate_action(inp)  # re-check at write time; the gate's check may be stale
+        with connect(ctx.db_path) as c:
             cur = c.execute(
                 "INSERT INTO actions(demand_id, action_type, rationale, details, status, approved_by) VALUES (?,?,?,?, 'APPROVED', ?)",
                 (inp["demand_id"], inp["action_type"], inp["rationale"], json.dumps(inp.get("details", {})), inp.get("_approved_by", "human")),
@@ -264,13 +334,14 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
              "List open demands in a project whose supply is likely to arrive too late. Returns a page of items sorted by "
              "forecast float (most critical first) with risk reasons. Paged: use offset/limit; check has_more.",
              S({"project": {"type": "string"},
-                "window_days": {"type": "integer", "description": "Only demands needed within this many days (default 120)."},
+                "window_days": {"type": "integer", "description": f"Only demands needed within this many days (default {ctx.default_window_days})."},
                 "item_class": {"type": "string", "description": "Optional taxonomy class filter."},
                 "limit": {"type": "integer", "description": "Max 50, default 20."},
                 "offset": {"type": "integer"}}, ["project"]),
              find_at_risk),
         Tool("get_demand_detail",
-             "Full detail for one demand: item attributes, PO, supplier ETA, notes (look for revisions), and the ETA forecast with its method.",
+             "Full detail for one demand: item attributes, notes (look for revisions), every PO against it (a demand can "
+             "be split across several) with supplier ETA and ETA forecast with its method, and any quantity not yet ordered.",
              S({"demand_id": {"type": "string"}}, ["demand_id"]), get_demand_detail),
         Tool("get_supplier_history",
              "Lead-time track record of a supplier for an item class: p50/p90 actual lead days, mean slippage, share of late orders.",
@@ -292,5 +363,5 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
              S({"demand_id": {"type": "string"}, "action_type": {"type": "string"},
                 "rationale": {"type": "string", "description": "Why, citing evidence refs like [R3]."},
                 "details": {"type": "object"}}, ["demand_id", "action_type", "rationale"]),
-             propose_action, requires_approval=True),
+             propose_action, requires_approval=True, validate=validate_action),
     ]

@@ -9,6 +9,7 @@ and their meaning comes from the domain pack.
 """
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS supplies (
     demand_id     TEXT NOT NULL REFERENCES demands(demand_id),
     item_id       TEXT NOT NULL REFERENCES items(item_id),
     supplier_id   TEXT NOT NULL REFERENCES suppliers(supplier_id),
+    qty           REAL,                 -- qty on this PO; NULL = covers the whole demand. A demand may
+                                        --   have several POs (split orders); any uncovered qty is unordered.
     po_date       TEXT NOT NULL,
     promised_date TEXT NOT NULL,
     eta           TEXT,                 -- latest supplier-reported ETA, if any
@@ -106,6 +109,16 @@ def connect(path: str):
 def init_db(path: str) -> None:
     with connect(path) as c:
         c.executescript(SCHEMA)
+
+
+def require_schema(path: str) -> None:
+    """Fail with an actionable message if the database is missing or was built by an older version."""
+    if not Path(path).exists():
+        raise SystemExit(f"No database at {path}. Run: python -m lrisk.cli init --db {path}")
+    with connect(path) as c:
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(supplies)")}
+    if "qty" not in cols:
+        raise SystemExit(f"{path} was built with an older schema. Rebuild it: python -m lrisk.cli init --db {path}")
 
 
 def get_meta(path: str, key: str, default=None):

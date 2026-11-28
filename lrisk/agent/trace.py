@@ -4,12 +4,15 @@ import json
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 
 class Tracer:
-    def __init__(self, path: str | Path | None):
+    def __init__(self, path: "str | Path | None", on_event: "Callable[[dict], None] | None" = None):
+        """on_event: optional listener called with every event, in order (the web UI uses it to stream a run)."""
         self.path = Path(path) if path else None
         self.events: list[dict] = []
+        self.on_event = on_event
         self._lock = threading.Lock()
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -21,3 +24,5 @@ class Tracer:
             if self.path:
                 with self.path.open("a") as f:
                     f.write(json.dumps(ev, default=str) + "\n")
+            if self.on_event:  # inside the lock so listeners see events in the same order as the trace
+                self.on_event(ev)
