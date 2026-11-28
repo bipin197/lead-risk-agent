@@ -1,0 +1,84 @@
+name: "Agent: answer a question"
+
+# An issue labelled `ask` (the "Ask the agent" template adds it) is a question for the risk agent.
+# The answer is posted as a comment; each proposed action becomes a `proposed-action` issue, decided
+# with /approve or /reject in "Agent: record a decision". Uses the model settings of eval.yml.
+on:
+  issues:
+    types: [opened, labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ask-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  answer:
+    # Public repository: anyone can open an issue, so only the owner, members and collaborators
+    # can make the agent run (and spend model credit).
+    if: >-
+      contains(github.event.issue.labels.*.name, 'ask') &&
+      (github.event.action == 'opened' || github.event.label.name == 'ask') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # issue text is passed as data in environment variables, never pasted into a script
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_TITLE: ${{ github.event.issue.title }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      LRISK_PROVIDER: ${{ vars.LRISK_PROVIDER }}
+      LRISK_MODEL: ${{ vars.LRISK_MODEL }}
+      LRISK_LLM_BASE_URL: ${{ vars.LRISK_LLM_BASE_URL }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Answer each question once
+        id: dup
+        run: |
+          # opening an issue with a label sends both "opened" and "labeled"; the second run finds the answer
+          if gh issue view "$ISSUE_NUMBER" --json comments --jq '.comments[].body' | grep -q 'lrisk-answer'; then
+            echo "Already answered; open a new issue to ask again."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Make sure the labels exist
+        if: steps.dup.outputs.skip != 'true'
+        run: |
+          gh label create proposed-action --color FBCA04 --description "An action the agent proposed; /approve or /reject" --force
+          gh label create approved --color 0E8A16 --description "Approved and recorded" --force
+          gh label create rejected --color B60205 --description "Rejected and recorded" --force
+
+      - name: Get the current database
+        if: steps.dup.outputs.skip != 'true'
+        run: |
+          bash .github/scripts/datastore.sh pull
+          [ -f data/lrisk.db ] || python -m lrisk.cli init
+
+      - name: Answer
+        if: steps.dup.outputs.skip != 'true'
+        run: python -m lrisk.cli github-ask
+
+      - name: Say so if it failed
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --body "The agent could not answer this. See the run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+      - name: Keep the agent's trace
+        if: always() && steps.dup.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ask-trace
+          path: runs/
+          retention-days: 30
+          if-no-files-found: ignore

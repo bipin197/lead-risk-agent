@@ -1,0 +1,46 @@
+name: "Agent: record a decision"
+
+# A comment starting /approve or /reject <reason> on a `proposed-action` issue records the decision in
+# the action log (data/lrisk.db on the "data" release), then labels and closes the issue. No model.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write              # to save the database on the "data" release
+  issues: write
+
+concurrency:
+  group: data-store
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    if: >-
+      !github.event.issue.pull_request &&
+      contains(github.event.issue.labels.*.name, 'proposed-action') &&
+      !contains(github.event.issue.labels.*.name, 'approved') &&
+      !contains(github.event.issue.labels.*.name, 'rejected') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+      (startsWith(github.event.comment.body, '/approve') || startsWith(github.event.comment.body, '/reject'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      COMMENT_BODY: ${{ github.event.comment.body }}
+      ACTOR: ${{ github.event.comment.user.login }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Get the current database
+        run: |
+          bash .github/scripts/datastore.sh pull
+          [ -f data/lrisk.db ] || python -m lrisk.cli init
+      - name: Record the decision
+        run: python -m lrisk.cli github-decide
+      - name: Save the database
+        run: bash .github/scripts/datastore.sh push

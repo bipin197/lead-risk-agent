@@ -1,0 +1,19 @@
+name: Ask the agent
+description: Ask the lead-time risk agent about the sample project. It answers in a comment within a few minutes.
+title: "Which items on PRJ-ALPHA are at risk, and what should we do?"
+labels: ["ask"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The title is your question; change it if you like. The agent answers in a comment, with the evidence
+        behind each figure, and opens one **proposed-action** issue per suggested action for you to `/approve`
+        or `/reject <reason>`.
+
+        This repository is public: questions and answers are visible to anyone. Only the owner and collaborators
+        can trigger the agent. Sample and public data only.
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything to add (optional)
+      description: For example a focus ("only valves") or a look-ahead ("next 200 days").

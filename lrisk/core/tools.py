@@ -219,7 +219,10 @@ def _is_open(d: dict) -> bool:
 
 
 # ---------------------------------------------------------------- tools
-def build_core_tools(ctx: ToolContext) -> list[Tool]:
+def build_core_tools(ctx: ToolContext, action_sink: Callable[[dict], dict] | None = None) -> list[Tool]:
+    """action_sink: when set, propose_action is not decided in this run: a valid proposal is handed to
+    the sink (e.g. opened as a GitHub issue for review later) and the tool returns what the sink says.
+    Without it, propose_action goes through the loop's approval gate and is recorded once approved."""
     pack = ctx.pack
 
     def find_at_risk(inp: dict) -> dict:
@@ -384,7 +387,7 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
             return {"action_id": cur.lastrowid, "status": "APPROVED", "demand_id": inp["demand_id"], "action_type": inp["action_type"]}
 
     S = lambda props, req: {"type": "object", "properties": props, "required": req}
-    return [
+    tools = [
         Tool("find_at_risk",
              "List open demands in a project whose supply is likely to arrive too late. Returns a page of items sorted by "
              "forecast float (most critical first) with risk reasons. Paged: use offset/limit; check has_more.",
@@ -420,11 +423,22 @@ def build_core_tools(ctx: ToolContext) -> list[Tool]:
              "(latest value, 3- and 12-month change). Advisory only: it never changes forecasts or risk flags.",
              S({"item_class": {"type": "string", "description": "Optional; omit for all series."}}, []),
              get_market_signals),
-        Tool("propose_action",
-             "Record a mitigation for a demand. A HUMAN MUST APPROVE this before it is saved; they may reject it. "
-             f"action_type is one of: {', '.join(pack.action_types)}.",
-             S({"demand_id": {"type": "string"}, "action_type": {"type": "string"},
-                "rationale": {"type": "string", "description": "Why, citing evidence refs like [R3]."},
-                "details": {"type": "object"}}, ["demand_id", "action_type", "rationale"]),
-             propose_action, requires_approval=True, validate=validate_action),
     ]
+    schema = S({"demand_id": {"type": "string"}, "action_type": {"type": "string"},
+                "rationale": {"type": "string", "description": "Why, citing evidence refs like [R3]."},
+                "details": {"type": "object"}}, ["demand_id", "action_type", "rationale"])
+    if action_sink is None:
+        tools.append(Tool("propose_action",
+                          "Record a mitigation for a demand. A HUMAN MUST APPROVE this before it is saved; they may "
+                          f"reject it. action_type is one of: {', '.join(pack.action_types)}.",
+                          schema, propose_action, requires_approval=True, validate=validate_action))
+    else:
+        def queue_action(inp: dict) -> dict:
+            validate_action(inp)
+            return action_sink(inp)
+        tools.append(Tool("propose_action",
+                          "Propose a mitigation for a demand. It is queued for a person to approve or reject LATER; "
+                          "nothing is recorded now, so do not wait for or assume a decision. "
+                          f"action_type is one of: {', '.join(pack.action_types)}.",
+                          schema, queue_action))
+    return tools
