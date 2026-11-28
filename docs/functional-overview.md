@@ -55,14 +55,16 @@ An item is at risk when its **forecast arrival leaves less than 14 days of float
 
 1. **Look ahead 120 days.** Only demands needed within the next 120 days are checked, and fully delivered ones are skipped. Both limits can be changed.
 2. **Start from the supplier's date.** For each open PO, take the supplier's latest ETA, or the promised date if there is no ETA.
-3. **Check it against the supplier's track record.** Take the lead time that 9 out of 10 of this supplier's past orders for this item type arrived within, and add it to the PO date. If that is later than the supplier's date, use it. With fewer than 3 past orders, use all suppliers' history for that item type.
+3. **Check it against the supplier's track record.** Look at how late this supplier's past orders for this item type arrived compared with what was promised. Take the lateness that 9 out of 10 of those orders stayed within, and add it to the promised date. If that is later than the supplier's date, use it. With fewer than 3 past orders, use all suppliers' history for that item type.
 4. **Forecast anything not yet ordered** as today plus the typical lead time for that item type. Valves rated 900# and above get 45 extra days; duplex material gets 60 extra days.
 5. **Take the latest part.** If a demand is split across several POs, or part is unordered, the demand is complete only when the last part arrives, so the latest forecast counts.
 6. **Calculate float** = need-by date minus forecast arrival. Below 14 days (the buffer) means at risk. Most-negative float comes first in the list.
 
 The reason given says which rule fired: the supplier's own date is already too late, the date looks fine but history says otherwise, or nothing has been ordered in time.
 
-**Worked example (illustrative numbers).** A gate valve is needed on 9 Feb. The PO was placed on 1 Sep and the supplier promised 15 Jan, which looks like a comfortable 25 days of float. But 9 in 10 of this supplier's past gate-valve orders took up to 165 days, so the forecast arrival is 1 Sep + 165 days = 13 Feb. Float is −4 days, so the item is flagged: "stated date looks fine, but supplier history suggests 13 Feb".
+**Worked example (illustrative numbers).** A gate valve is needed on 9 Feb. The supplier promised 15 Jan, which looks like a comfortable 25 days of float. But 9 in 10 of this supplier's past gate-valve orders arrived no more than 29 days after their promised date, so the forecast arrival is 15 Jan + 29 days = 13 Feb. Float is −4 days, so the item is flagged: "stated date looks fine, but supplier history suggests 13 Feb".
+
+*Why lateness and not total lead time:* tested on 4,587 real purchase orders, adding a supplier's usual lateness to each order's own promise was far more accurate than assuming every order takes as long as the supplier's slowest ones (an average error of 6 days instead of 90). See [Data sources](data-sources.md).
 
 ## Mitigations it can propose
 
@@ -141,7 +143,7 @@ Finding these items is the easy part, because the rules do it. The real test is 
 This is a working prototype on sample data, not a production tool. Know these limits before relying on its output:
 
 - **Sample project data.** It is not yet connected to an ERP. Public market data and a real public delivery history can be imported, but project demands, POs and stock are still sample data, and lead times, suppliers and material upgrade rules are illustrative.
-- **The forecast rule needs revisiting.** Tested on 4,587 real purchase orders, the current rule flagged most orders and was usually wrong; a rule based on each supplier's past lateness did much better. Changing it is a pending decision. See [Data sources](data-sources.md).
+- **The forecast has only been tested on public data.** The lateness-based rule was chosen after testing it on 4,587 real public purchase orders (health commodities, not piping). That data's promised dates appear to have been revised along the way, so the rule still needs testing on your own order history. See [Data sources](data-sources.md).
 - **Piping only.** Other material domains need their own catalogue, rules and guidance.
 - **A simple forecast.** It uses the supplier's past lead times only. It ignores shipping status (a shipped item is still judged on history), seasonality, supplier capacity and logistics.
 - **Substitutes are not reserved.** It does not check that the stock quantity covers the full need, or that the stock is not already promised to another demand.
@@ -164,7 +166,7 @@ This is a working prototype on sample data, not a production tool. Know these li
 | Buffer | The minimum float treated as safe: 14 days |
 | Look-ahead window | How far ahead the tool checks: 120 days by default |
 | Lead time | Days from placing a PO to delivery |
-| Track record (90% lead time) | The lead time that 9 out of 10 of a supplier's past orders arrived within |
+| Track record (90% lateness) | How late, against the promised date, 9 out of 10 of a supplier's past orders arrived |
 | Long-lead item | An item with a long lead time, such as valves rated 900# and above, or duplex material |
 | Split order | One demand covered by more than one PO |
 | Substitute | A different stock item acceptable in place of the one ordered |

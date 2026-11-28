@@ -158,9 +158,15 @@ class Agent:
         self.max_tokens = max_tokens
         self._approved: list[dict] = []
         self._rejected: list[dict] = []
+        self._recalls: dict[str, int] = {}
+        self.max_recalls_per_ref = 2
 
     # -------------------------------------------------------------- public
     def run(self, question: str) -> RunResult:
+        # Each run starts clean, so reusing an Agent never mixes evidence or decisions between questions.
+        self.store = ResultStore()
+        self._approved, self._rejected, self._recalls = [], [], {}
+        self.budget = Budget(max_steps=self.budget.max_steps, max_total_tokens=self.budget.max_total_tokens)
         messages: list[dict] = [{"role": "user", "content": question}]
         specs = [t.spec() for t in self.tools.values()]
         texts: list[str] = []
@@ -205,7 +211,7 @@ class Agent:
 
     # -------------------------------------------------------------- tools
     def _run_tools(self, uses: list[dict]) -> list[dict]:
-        results: dict[str, dict] = {}
+        outcomes: dict[str, tuple] = {}   # tool_use id -> (payload, is_error)
         gated = [u for u in uses if u["name"] in self.tools and self.tools[u["name"]].requires_approval]
         free = [u for u in uses if u not in gated]
 
@@ -217,45 +223,45 @@ class Agent:
                 try:
                     validate(u["input"])
                 except ToolError as e:
-                    results[u["id"]] = self._block(u, {"error": str(e)}, is_error=True)
+                    outcomes[u["id"]] = ({"error": str(e)}, True)
                     continue
                 except (KeyError, TypeError, ValueError) as e:
-                    results[u["id"]] = self._block(
-                        u, {"error": f"Bad input for {u['name']}: {e!r}. Check the input schema."}, is_error=True)
+                    outcomes[u["id"]] = ({"error": f"Bad input for {u['name']}: {e!r}. Check the input schema."}, True)
                     continue
             ok, note = self.approver(u["name"], u["input"])
             self.tracer.log("approval", tool=u["name"], input=u["input"], approved=ok, note=note)
             if not ok:
                 self._rejected.append({**u["input"], "note": note})
-                results[u["id"]] = self._block(u, {"rejected_by_human": True, "reason": note or "no reason given"},
-                                               is_error=True)
+                outcomes[u["id"]] = ({"rejected_by_human": True, "reason": note or "no reason given"}, True)
                 continue
-            results[u["id"]] = self._exec(u, extra={"_approved_by": note or "human"})
+            outcomes[u["id"]] = self._exec(u, extra={"_approved_by": note or "human"})
 
         # Read tools run in parallel.
         with ThreadPoolExecutor(max_workers=self.max_parallel) as pool:
-            for u, block in zip(free, pool.map(self._exec, free)):
-                results[u["id"]] = block
+            for u, out in zip(free, pool.map(self._exec, free)):
+                outcomes[u["id"]] = out
 
-        return [results[u["id"]] for u in uses]  # keep the model's order
+        # Refs are handed out here, in the model's order, so R-numbers do not depend on which
+        # parallel tool happened to finish first: the same run always labels its evidence the same way.
+        return [self._block(u, *outcomes[u["id"]]) for u in uses]
 
-    def _exec(self, use: dict, extra: dict | None = None) -> dict:
+    def _exec(self, use: dict, extra: dict | None = None) -> tuple:
+        """Run one tool. Returns (payload, is_error); the caller turns it into a tool_result block."""
         tool = self.tools.get(use["name"])
         if not tool:
-            return self._block(use, {"error": f"Unknown tool '{use['name']}'. Available: {', '.join(self.tools)}"}, True)
+            return {"error": f"Unknown tool '{use['name']}'. Available: {', '.join(self.tools)}"}, True
         try:
             out = tool.fn({**use["input"], **(extra or {})})
-            block = self._block(use, out)
             if tool.requires_approval:
                 self._approved.append(out)
-            return block
+            return out, False
         except ToolError as e:
-            return self._block(use, {"error": str(e)}, True)
+            return {"error": str(e)}, True
         except (KeyError, TypeError, ValueError) as e:
-            return self._block(use, {"error": f"Bad input for {use['name']}: {e!r}. Check the input schema."}, True)
+            return {"error": f"Bad input for {use['name']}: {e!r}. Check the input schema."}, True
         except Exception as e:  # never let one tool failure kill the run; the model can adapt
             self.tracer.log("tool_exception", tool=use["name"], input=use["input"], error=repr(e))
-            return self._block(use, {"error": f"{use['name']} failed: {e!r}. Try different input or another tool."}, True)
+            return {"error": f"{use['name']} failed: {e!r}. Try different input or another tool."}, True
 
     def _block(self, use: dict, payload, is_error: bool = False) -> dict:
         full = json.dumps(payload, default=str)
@@ -270,10 +276,17 @@ class Agent:
         return block
 
     def _recall(self, inp: dict) -> dict:
-        data = self.store.get(inp["ref"])
+        ref = inp["ref"]
+        data = self.store.get(ref)
         if data is None:
-            raise ToolError(f"No result with ref '{inp['ref']}'.")
-        return {"recalled": inp["ref"], "data": json.loads(data)}
+            raise ToolError(f"No result with ref '{ref}'.")
+        n = self._recalls.get(ref, 0)
+        if n >= self.max_recalls_per_ref:
+            # Recalling the same large result over and over can loop: each copy gets compacted again.
+            raise ToolError(f"{ref} was already recalled {n} times. Use what you have, or call the original "
+                            "tool again with paging (limit/offset) to read only the part you need.")
+        self._recalls[ref] = n + 1
+        return {"recalled": ref, "data": json.loads(data)}
 
     # -------------------------------------------------------------- endings
     def _finish_on_budget(self, messages, specs, reason) -> RunResult:

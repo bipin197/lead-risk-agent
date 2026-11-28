@@ -1,0 +1,4 @@
+# Data mappings and the approved source list decide what data the agent loads.
+# A change to them is requested from these owners for review when a pull request touches them.
+/lrisk/etl/mappings/   @bipin197
+/lrisk/etl/sources.json @bipin197

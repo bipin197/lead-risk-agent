@@ -3,8 +3,9 @@
 For each past order, in PO-date order, rebuild the forecast using only orders placed before it,
 with supplier+class history if there are at least 3 earlier orders, else class-wide, else skip.
 Two rules can be compared:
-  "lead"     : forecast lead = max(promised, p90 of earlier actual leads)  (the rule tools._forecast_supply uses today)
   "slippage" : forecast lead = promised + max(0, p90 of earlier slippage, i.e. actual - promised)
+               (the rule tools._forecast_supply uses)
+  "lead"     : forecast lead = max(promised, p90 of earlier actual leads)  (the earlier rule, kept for comparison)
 
 Then compare with what actually happened:
 - "late" means the order arrived more than `late_days` after its promised date.
@@ -22,7 +23,7 @@ from lrisk.core.db import connect
 from lrisk.core.tools import _percentile
 
 
-def backtest(db: str, *, rule: str = "lead", min_history: int = 3, late_days: int = 7, p: float = 90) -> dict:
+def backtest(db: str, *, rule: str = "slippage", min_history: int = 3, late_days: int = 7, p: float = 90) -> dict:
     if rule not in ("lead", "slippage"):
         raise ValueError("rule must be 'lead' or 'slippage'")
     key = (lambda r: r["actual_lead_days"]) if rule == "lead" else (lambda r: r["actual_lead_days"] - r["promised_lead_days"])
