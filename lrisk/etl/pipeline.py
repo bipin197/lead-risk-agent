@@ -103,8 +103,16 @@ def ingest(source_id: str, *, db: str | None = None, file: str | None = None, ma
         _clear_pending(pending_dir, name)
         return IngestResult(source_id, db, "approved mapping", _with_counts(loaded, rep), rep)
 
-    # No approved mapping, or --remap: is a draft already waiting for review?
+    # No approved mapping, or --remap: is a draft already waiting for review? The local note is a
+    # shortcut; GitHub is asked too, so a fresh machine (a GitHub Actions run) sees an open draft.
     pending = _pending(pending_dir, name)
+    if not pending:
+        try:
+            url = approval.open_draft(name)
+        except (ApprovalError, ValueError, AttributeError):
+            url = None
+        if url:
+            pending = {"pr_url": url}
     if pending:
         try:
             state = approval.pr_state(pending["pr_url"])

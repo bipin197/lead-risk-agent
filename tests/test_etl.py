@@ -214,6 +214,9 @@ class FakeApproval:
     def pr_state(self, url):
         return self.state
 
+    def open_draft(self, name):
+        return None
+
 
 class Pipeline(Tmp):
     def setUp(self):
@@ -331,6 +334,13 @@ class ImportAgent(Pipeline):
         res = self.go()
         self.assertEqual((res.how, res.loaded["rows_loaded"]), ("approved mapping", 3))
         self.assertFalse((self.dir / "pending" / "usaid_scms.json").exists())
+
+    def test_open_draft_on_github_is_found_without_the_local_note(self):
+        self.approval.open_draft = lambda name: "https://github.com/example/repo/pull/42" if name == "usaid_scms" else None
+        with self.assertRaises(IngestStop) as e:
+            self.draft()                                   # fresh machine: no local note at all
+        self.assertIn("waiting for review at https://github.com/example/repo/pull/42", str(e.exception))
+        self.assertEqual(self.approval.prs, [])            # no duplicate pull request
 
     def test_closed_pr_lets_the_agent_draft_again(self):
         self.draft()

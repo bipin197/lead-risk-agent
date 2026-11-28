@@ -4,6 +4,7 @@
 #   ./run.sh                 # with the model set up in .env or the environment (any vendor), else demo mode
 #   ./run.sh --demo          # scripted stand-in for the model, no API key needed
 #   ./run.sh --reset-data    # rebuild the sample database first (clears recorded actions)
+#   ./run.sh --pull-data     # use the databases kept on GitHub (the "data" release) instead of local ones
 #   ./run.sh --port 9000     # any other option is passed to `lrisk.cli serve` (see --help)
 #
 # It finds a Python 3.10+ interpreter, builds data/lrisk.db if it is missing or out of date,
@@ -29,11 +30,12 @@ if [ -z "$PY" ]; then
 fi
 
 # ---- options this script handles itself; everything else goes to the server
-DEMO=0; RESET=0; PASS=()
+DEMO=0; RESET=0; PULL=0; PASS=()
 for arg in "$@"; do
   case "$arg" in
     --demo) DEMO=1 ;;
     --reset-data) RESET=1 ;;
+    --pull-data) PULL=1 ;;
     -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; echo; exec "$PY" -m lrisk.cli serve --help ;;
     *) PASS+=("$arg") ;;
   esac
@@ -52,6 +54,16 @@ except RuntimeError as e:
     echo "To use a real model, put its settings in .env (see README, 'Choosing a model'), then rerun."
     DEMO=1
   fi
+fi
+
+# ---- databases from GitHub, if asked; local copies are backed up first, never silently replaced
+if [ "$PULL" -eq 1 ]; then
+  command -v gh >/dev/null 2>&1 || { echo "--pull-data needs the GitHub CLI (gh): brew install gh, then gh auth login." >&2; exit 1; }
+  if ls data/*.db >/dev/null 2>&1; then
+    BK="data/backup-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$BK" && cp data/*.db "$BK"/ && echo "Backed up the local databases to $BK"
+  fi
+  bash .github/scripts/datastore.sh pull
 fi
 
 # ---- sample data: build if missing, rebuild if asked or if the schema is out of date
